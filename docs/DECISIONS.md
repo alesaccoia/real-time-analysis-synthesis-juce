@@ -12,3 +12,9 @@ Format: date — decision — alternative — reason.
 - 2026-11-22 — Rule 2 implemented as "N follows M": moving M above N raises N to nextPow2(M); N's dynamic minimum is nextPow2(M) — M_max = N — SPEC lists it as the preferred choice.
 - 2026-11-22 — Hard parameter ranges not given by sms-tools: t ∈ [-150, 0] dB, maxnSines ∈ [1, 500], freqDevOffset ∈ [0, 200] Hz, freqDevSlope ∈ [0, 0.1], minSineDur ∈ [0, 1] s, H ∈ [1, M] — unbounded text entry — needed for knobs/MIDI; generous around the defaults.
 - 2026-11-22 — Display spectrograms are max-pooled to ≤ 2048 bins; the analysis spectra are cached only when ≤ 4M values per matrix (memory guard for N=16384) — always cache — 225 MB per render at N=16384 otherwise.
+- 2026-11-22 — Model parameters are internal (ParamValues per model, saved in plugin state), not host-automatable AudioProcessorParameters — APVTS — per-model schemas with dynamic ranges do not map onto a fixed host parameter list; SPEC does not require automation. MIDI Learn covers hardware control.
+- 2026-11-22 — Essentia is no longer linked into the plugin (only `essentia_audit`) until the Phase 7 backend exists — keep linking — nothing in the plugin uses it yet; smaller binary, no static init at load.
+- 2026-11-22 — Files longer than 30 s are truncated (status shows it) — no limit — keeps renders interactive; SPEC targets < 5 s.
+- 2026-11-22 — Startup model is Sine with bendir.wav — STFT/piano — SPEC Milestone A acceptance.
+- 2026-11-22 — UI self-checks run the real Standalone with `--snapshot <dir>` / `--selftest <log>` (CTest `ui_snapshot`, `standalone_selftest`) instead of a separate offscreen target — separate console target — tests the actual app, no duplicate JUCE module build.
+- 2026-11-22 — `auval` not run: it needs the AU copied into ~/Library/Audio/Plug-Ins/Components, i.e. writing outside RTAnalSynth/ — run it — working rule (no files outside RTAnalSynth/). Command for the user in MORNING_REPORT.

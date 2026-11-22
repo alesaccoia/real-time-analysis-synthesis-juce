@@ -1,188 +1,344 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-
+#include <cmath>
 
 //==============================================================================
 AudioPluginAudioProcessor::AudioPluginAudioProcessor()
-     : AudioProcessor (BusesProperties()
-                     #if ! JucePlugin_IsMidiEffect
-                      #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                      #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                     #endif
-                       )
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    for (auto& id : sms::modelIds())
+        if (auto m = sms::createModel (id))
+        {
+            params[id] = m->schema().defaults();
+            schemaModels[id] = std::move (m);
+        }
+
+    scheduler.onWorkerDone = [this] (RenderOutcome& o) {
+        // runs on the render worker: build the image and the playback buffers here
+        auto rr = std::make_shared<ReadyResult>();
+        rr->result = o.result;
+        rr->imageSettings = getDisplaySettings();
+        rr->image = buildSpectrogramImage (*o.result, rr->imageSettings);
+        rr->playback = makePlaybackData (o.result, o.job.input.x, o.job.input.fs, deviceFs.load(), o.job.input.fileId);
+        o.payload = rr;
+    };
+    scheduler.onDone = [this] (RenderOutcome o) { onRenderDone (std::move (o)); };
+
+    applyAudio (audioloader::fromExample ("bendir.wav")); // SPEC Milestone A: bendir loads automatically
+    startTimerHz (30);
 }
 
 AudioPluginAudioProcessor::~AudioPluginAudioProcessor()
 {
+    stopTimer();
 }
 
 //==============================================================================
-const juce::String AudioPluginAudioProcessor::getName() const
-{
-    return JucePlugin_Name;
-}
+const juce::String AudioPluginAudioProcessor::getName() const { return JucePlugin_Name; }
+bool AudioPluginAudioProcessor::acceptsMidi() const { return true; }
+bool AudioPluginAudioProcessor::producesMidi() const { return false; }
+bool AudioPluginAudioProcessor::isMidiEffect() const { return false; }
+double AudioPluginAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+int AudioPluginAudioProcessor::getNumPrograms() { return 1; }
+int AudioPluginAudioProcessor::getCurrentProgram() { return 0; }
+void AudioPluginAudioProcessor::setCurrentProgram (int) {}
+const juce::String AudioPluginAudioProcessor::getProgramName (int) { return {}; }
+void AudioPluginAudioProcessor::changeProgramName (int, const juce::String&) {}
 
-bool AudioPluginAudioProcessor::acceptsMidi() const
-{
-   #if JucePlugin_WantsMidiInput
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-bool AudioPluginAudioProcessor::producesMidi() const
-{
-   #if JucePlugin_ProducesMidiOutput
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-bool AudioPluginAudioProcessor::isMidiEffect() const
-{
-   #if JucePlugin_IsMidiEffect
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-double AudioPluginAudioProcessor::getTailLengthSeconds() const
-{
-    return 0.0;
-}
-
-int AudioPluginAudioProcessor::getNumPrograms()
-{
-    return 1;   // NB: some hosts don't cope very well if you tell them there are 0 programs,
-                // so this should be at least 1, even if you're not really implementing programs.
-}
-
-int AudioPluginAudioProcessor::getCurrentProgram()
-{
-    return 0;
-}
-
-void AudioPluginAudioProcessor::setCurrentProgram (int index)
-{
-    juce::ignoreUnused (index);
-}
-
-const juce::String AudioPluginAudioProcessor::getProgramName (int index)
-{
-    juce::ignoreUnused (index);
-    return {};
-}
-
-void AudioPluginAudioProcessor::changeProgramName (int index, const juce::String& newName)
-{
-    juce::ignoreUnused (index, newName);
-}
-
-//==============================================================================
 void AudioPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    // Use this method as the place to do any pre-playback
-    // initialisation that you need..
-    juce::ignoreUnused (sampleRate, samplesPerBlock);
+    deviceFs.store (sampleRate);
+    player.prepare (sampleRate, samplesPerBlock);
 }
 
-void AudioPluginAudioProcessor::releaseResources()
-{
-    // When playback stops, you can use this as an opportunity to free up any
-    // spare memory, etc.
-}
+void AudioPluginAudioProcessor::releaseResources() {}
 
 bool AudioPluginAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-  #if JucePlugin_IsMidiEffect
-    juce::ignoreUnused (layouts);
-    return true;
-  #else
-    // This is the place where you check if the layout is supported.
-    // In this template code we only support mono or stereo.
-    // Some plugin hosts, such as certain GarageBand versions, will only
-    // load plugins that support stereo bus layouts.
-    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-     && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+    // output only (stereo or mono), no input bus (no microphone permission / feedback)
+    if (! layouts.inputBuses.isEmpty() && ! layouts.getMainInputChannelSet().isDisabled())
         return false;
-
-    // This checks if the input layout matches the output layout
-   #if ! JucePlugin_IsSynth
-    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
-        return false;
-   #endif
-
-    return true;
-  #endif
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::mono()
+        || layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
-void AudioPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
-                                              juce::MidiBuffer& midiMessages)
+void AudioPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    juce::ignoreUnused (midiMessages);
-
     juce::ScopedNoDenormals noDenormals;
-    auto totalNumInputChannels  = getTotalNumInputChannels();
-    auto totalNumOutputChannels = getTotalNumOutputChannels();
-
-    // In case we have more outputs than inputs, this code clears any output
-    // channels that didn't contain input data, (because these aren't
-    // guaranteed to be empty - they may contain garbage).
-    // This is here to avoid people getting screaming feedback
-    // when they first compile a plugin, but obviously you don't need to keep
-    // this code if your algorithm always overwrites all the output channels.
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
-
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-    for (int channel = 0; channel < totalNumInputChannels; ++channel)
-    {
-        auto* channelData = buffer.getWritePointer (channel);
-        juce::ignoreUnused (channelData);
-        // ..do something to the data...
-    }
+    juce::ignoreUnused (midi);
+    // no allocation, locks, logging or I/O here
+    player.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples(), mix);
 }
 
 //==============================================================================
-bool AudioPluginAudioProcessor::hasEditor() const
+bool AudioPluginAudioProcessor::hasEditor() const { return true; }
+juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor() { return new AudioPluginAudioProcessorEditor (*this); }
+
+//==============================================================================
+void AudioPluginAudioProcessor::timerCallback()
 {
-    return true; // (change this to false if you choose to not supply an editor)
+    player.collectGarbage();
+    // device rate changed since the buffers were built -> rebuild them (no re-render)
+    const double fs = deviceFs.load();
+    if (lastResult && audio.x && publishedFs > 0 && std::abs (fs - publishedFs) > 0.5)
+    {
+        player.publish (makePlaybackData (lastResult, audio.x, audio.fs, fs, fileId));
+        publishedFs = fs;
+    }
 }
 
-juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor()
+void AudioPluginAudioProcessor::applyAudio (LoadedAudio a)
 {
-    return new AudioPluginAudioProcessorEditor (*this);
+    if (! a.error.isEmpty() || ! a.x)
+    {
+        lastError = a.error.isEmpty() ? juce::String ("could not load file") : a.error;
+        sendChangeMessage();
+        return;
+    }
+    audio = std::move (a);
+    ++fileId;
+    lastError.clear();
+    // re-validate every model against the new file (fs, length)
+    auto ctx = constraintContext();
+    for (auto& [id, m] : schemaModels) sms::ConstraintSolver::solve (m->schema(), params[id], ctx);
+    requestRender (true);
+    sendChangeMessage();
+}
+
+bool AudioPluginAudioProcessor::loadFile (const juce::File& f)
+{
+    auto a = audioloader::fromFile (f);
+    const bool ok = a.error.isEmpty();
+    if (ok) { audioFile = f; audioIsExample = false; }
+    applyAudio (std::move (a));
+    return ok;
+}
+
+bool AudioPluginAudioProcessor::loadExample (const juce::String& name)
+{
+    auto a = audioloader::fromExample (name);
+    const bool ok = a.error.isEmpty();
+    if (ok) { audioFile = juce::File(); audioIsExample = true; }
+    applyAudio (std::move (a));
+    return ok;
+}
+
+const sms::ParameterSchema& AudioPluginAudioProcessor::schemaFor (const std::string& id)
+{
+    static const sms::ParameterSchema empty;
+    auto it = schemaModels.find (id);
+    return it == schemaModels.end() ? empty : it->second->schema();
+}
+
+std::string AudioPluginAudioProcessor::defaultSoundFor (const std::string& id)
+{
+    auto it = schemaModels.find (id);
+    return it == schemaModels.end() ? std::string() : it->second->defaultSound();
+}
+
+void AudioPluginAudioProcessor::setModel (const std::string& id)
+{
+    if (! schemaModels.count (id) || id == modelId) return;
+    modelId = id;
+    sms::ConstraintSolver::solve (schemaFor (id), params[id], constraintContext());
+    requestRender (true);
+    sendChangeMessage();
+}
+
+sms::ConstraintContext AudioPluginAudioProcessor::constraintContext() const
+{
+    return { audio.fs > 0 ? audio.fs : 44100.0, audio.x ? (int) audio.x->size() : 0 };
+}
+
+std::vector<sms::ParamWarning> AudioPluginAudioProcessor::currentWarnings() const
+{
+    auto it = schemaModels.find (modelId);
+    if (it == schemaModels.end()) return {};
+    return sms::ConstraintSolver::softWarnings (it->second->schema(), params[modelId], constraintContext());
+}
+
+// SPEC section 7: commit only when a parameter moved at least one quantum
+// (int/choice/pow2) or max(1 step, 1% of the range) (float) from the last commit.
+bool AudioPluginAudioProcessor::passesThreshold (const sms::ParameterSchema& schema, const sms::ParamValues& v) const
+{
+    auto cit = committed.find (modelId);
+    if (cit == committed.end()) return true;
+    for (auto& s : schema.specs)
+    {
+        const double a = v.at (s.id);
+        auto it = cit->second.find (s.id);
+        if (it == cit->second.end()) return true;
+        const double b = it->second;
+        double thr = 0.5; // any change of an integer/choice quantum
+        if (s.type == sms::ParamType::Float) thr = std::max (s.step, 0.01 * (s.hardMax - s.hardMin)) - 1e-12;
+        if (std::abs (a - b) >= thr) return true;
+    }
+    return false;
+}
+
+void AudioPluginAudioProcessor::setParam (const std::string& id, double value)
+{
+    auto& schema = schemaFor (modelId);
+    if (! schema.has (id)) return;
+    auto& v = params[modelId];
+    v[id] = value;
+    sms::ConstraintSolver::solve (schema, v, constraintContext(), id);
+    if (passesThreshold (schema, v)) requestRender (false);
+    sendChangeMessage();
+}
+
+void AudioPluginAudioProcessor::resetParam (const std::string& id)
+{
+    if (auto* s = schemaFor (modelId).find (id)) setParam (id, s->def);
+}
+
+RenderJob AudioPluginAudioProcessor::makeJob() const
+{
+    RenderJob j;
+    j.modelId = modelId;
+    j.params = params[modelId];
+    j.input = { audio.x, audio.fs, fileId };
+    return j;
+}
+
+void AudioPluginAudioProcessor::requestRender (bool immediate)
+{
+    if (! audio.x) return;
+    auto j = makeJob();
+    j.seq = ++jobSeq;
+    committed[modelId] = j.params;
+    waitingForResult = true;
+    scheduler.request (std::move (j), immediate);
+}
+
+void AudioPluginAudioProcessor::onRenderDone (RenderOutcome o)
+{
+    if (o.job.seq != jobSeq) return; // stale (a newer job was committed meanwhile)
+    waitingForResult = false;
+    if (! o.result)
+    {
+        lastError = o.error; // errors never crash: shown in the status bar
+        sendChangeMessage();
+        return;
+    }
+    lastError.clear();
+    lastResult = o.result;
+    auto rr = std::static_pointer_cast<ReadyResult> (o.payload);
+    if (rr && rr->playback)
+    {
+        publishedFs = rr->playback->deviceFs;
+        player.publish (std::move (rr->playback));
+    }
+    ready = std::make_unique<ReadyResult>();
+    if (rr) { ready->result = rr->result; ready->image = rr->image; ready->imageSettings = rr->imageSettings; }
+    ++resultSerial;
+
+    // status: total + per-stage ms
+    const auto& st = o.result->stats;
+    juce::String s;
+    s << o.result->modelId << "  " << juce::String (st.totalMs, 1) << " ms  |";
+    for (auto& [n, ms] : st.stageMs) s << " " << n << " " << (ms == 0.0 ? juce::String ("cached") : juce::String (ms, 1));
+    s << "  | frames " << st.frames;
+    if (o.result->trackFreq) s << "  max tracks " << st.maxActiveTracks;
+    status = s;
+    sendChangeMessage();
+}
+
+bool AudioPluginAudioProcessor::renderNowForSnapshot()
+{
+    if (! audio.x) return false;
+    auto j = makeJob();
+    j.seq = ++jobSeq;
+    committed[modelId] = j.params;
+    auto o = scheduler.renderNow (j);
+    onRenderDone (std::move (o));
+    return lastError.isEmpty();
+}
+
+void AudioPluginAudioProcessor::setDisplaySettings (const DisplaySettings& s)
+{
+    std::lock_guard<std::mutex> l (displayMutex);
+    display = s;
+}
+
+DisplaySettings AudioPluginAudioProcessor::getDisplaySettings() const
+{
+    std::lock_guard<std::mutex> l (displayMutex);
+    return display;
+}
+
+juce::Image AudioPluginAudioProcessor::rebuildImage (const DisplaySettings& s) const
+{
+    if (! lastResult) return {};
+    return buildSpectrogramImage (*lastResult, s);
 }
 
 //==============================================================================
 void AudioPluginAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // You should use this method to store your parameters in the memory block.
-    // You could do that either as raw data, or use the XML or ValueTree classes
-    // as intermediaries to make it easy to save and load complex data.
-    juce::ignoreUnused (destData);
+    juce::ValueTree st ("RTAnalSynth");
+    st.setProperty ("model", juce::String (modelId), nullptr);
+    st.setProperty ("example", audioIsExample, nullptr);
+    st.setProperty ("file", audioIsExample ? audio.name : audioFile.getFullPathName(), nullptr);
+    for (auto& [id, v] : params)
+    {
+        juce::ValueTree m ("Model");
+        m.setProperty ("id", juce::String (id), nullptr);
+        for (auto& [k, val] : v) m.setProperty (juce::Identifier (k), val, nullptr);
+        st.appendChild (m, nullptr);
+    }
+    juce::ValueTree mx ("Mix");
+    for (int c = 0; c < 3; ++c)
+    {
+        mx.setProperty ("gain" + juce::String (c), mix.gain[(size_t) c].load(), nullptr);
+        mx.setProperty ("mute" + juce::String (c), mix.mute[(size_t) c].load(), nullptr);
+        mx.setProperty ("solo" + juce::String (c), mix.solo[(size_t) c].load(), nullptr);
+    }
+    mx.setProperty ("dryWet", mix.dryWet.load(), nullptr);
+    mx.setProperty ("bypass", mix.bypass.load(), nullptr);
+    st.appendChild (mx, nullptr);
+    if (auto xml = st.createXml()) copyXmlToBinary (*xml, destData);
 }
 
 void AudioPluginAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    // You should use this method to restore your parameters from this memory block,
-    // whose contents will have been created by the getStateInformation() call.
-    juce::ignoreUnused (data, sizeInBytes);
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (! xml) return;
+    auto st = juce::ValueTree::fromXml (*xml);
+    if (! st.hasType ("RTAnalSynth")) return;
+    for (auto m : st)
+    {
+        if (m.hasType ("Model"))
+        {
+            const std::string id = m["id"].toString().toStdString();
+            if (! schemaModels.count (id)) continue;
+            for (int i = 0; i < m.getNumProperties(); ++i)
+            {
+                auto name = m.getPropertyName (i).toString().toStdString();
+                if (name != "id" && schemaFor (id).has (name)) params[id][name] = (double) m[m.getPropertyName (i)];
+            }
+        }
+        else if (m.hasType ("Mix"))
+        {
+            for (int c = 0; c < 3; ++c)
+            {
+                mix.gain[(size_t) c] = (float) m.getProperty ("gain" + juce::String (c), 1.0f);
+                mix.mute[(size_t) c] = (bool) m.getProperty ("mute" + juce::String (c), false);
+                mix.solo[(size_t) c] = (bool) m.getProperty ("solo" + juce::String (c), false);
+            }
+            mix.dryWet = (float) m.getProperty ("dryWet", 1.0f);
+            mix.bypass = (bool) m.getProperty ("bypass", false);
+        }
+    }
+    const std::string id = st["model"].toString().toStdString();
+    if (schemaModels.count (id)) modelId = id;
+    const auto file = st["file"].toString();
+    if ((bool) st["example"]) loadExample (file.isEmpty() ? juce::String ("bendir.wav") : file);
+    else if (! loadFile (juce::File (file))) loadExample ("bendir.wav");
+    sendChangeMessage();
 }
 
 //==============================================================================
-// This creates new instances of the plugin..
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new AudioPluginAudioProcessor();

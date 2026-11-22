@@ -34,12 +34,32 @@ juce_add_plugin(RTAnalSynth
     FORMATS AU VST3 Standalone
     PRODUCT_NAME "RTAnalSynth"
     COPY_PLUGIN_AFTER_BUILD FALSE
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    MICROPHONE_PERMISSION_ENABLED FALSE
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 
 target_sources(RTAnalSynth PRIVATE
     Source/PluginEditor.cpp
-    Source/PluginProcessor.cpp)
+    Source/PluginProcessor.cpp
+    Source/AudioLoader.cpp
+    Source/Player.cpp
+    Source/RenderScheduler.cpp
+    Source/ui/SpectrogramImage.cpp
+    Source/ui/SpectrogramView.cpp
+    Source/ui/ParamPanel.cpp
+    Source/ui/MixPanel.cpp)
+
+juce_add_binary_data(RTAnalSynthData SOURCES
+    resources/sounds/bendir.wav
+    resources/sounds/piano.wav
+    resources/sounds/vignesh.wav
+    resources/sounds/ocean.wav
+    resources/sounds/sax-phrase-short.wav)
+set_target_properties(RTAnalSynthData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_compile_definitions(RTAnalSynth PUBLIC
     JUCE_WEB_BROWSER=0
@@ -50,9 +70,17 @@ target_link_libraries(RTAnalSynth
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
-        essentia
+        smscore
+        RTAnalSynthData
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 
 add_subdirectory(tests)
+
+# Standalone checks (SPEC section 13): smoke launch, async self-test, UI snapshots
+set(RTAS_APP "${CMAKE_BINARY_DIR}/RTAnalSynth_artefacts/$<CONFIG>/Standalone/RTAnalSynth.app/Contents/MacOS/RTAnalSynth")
+add_test(NAME standalone_smoke COMMAND ${CMAKE_SOURCE_DIR}/tools/run_standalone_test.sh smoke ${RTAS_APP})
+add_test(NAME standalone_selftest COMMAND ${CMAKE_SOURCE_DIR}/tools/run_standalone_test.sh selftest ${RTAS_APP} ${CMAKE_BINARY_DIR}/selftest.log)
+add_test(NAME ui_snapshot COMMAND ${CMAKE_SOURCE_DIR}/tools/run_standalone_test.sh snapshot ${RTAS_APP} ${CMAKE_SOURCE_DIR}/docs/screenshots)
+set_tests_properties(standalone_smoke standalone_selftest ui_snapshot PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)

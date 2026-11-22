@@ -1,0 +1,8 @@
+build/
+build-*/
+libs/
+tools/.venv/
+third_party/
+.DS_Store
+*.pyc
+__pycache__/

@@ -18,6 +18,11 @@ from smstools.models import stft as STFT
 from smstools.models import dftModel as DFT
 from smstools.models import sineModel as SM
 from smstools.models import sprModel as SPR
+from smstools.models import harmonicModel as HM
+from smstools.models import stochasticModel as STM
+from smstools.models import spsModel as SPS
+from smstools.models import hprModel as HPR
+from smstools.models import hpsModel as HPS
 
 
 def save(d, name, arr):
@@ -96,6 +101,76 @@ def case_sine(out, snd, name, window, M, N, t, minSineDur, maxnSines, freqDevOff
     save(d, "tphase", tphase)
 
 
+def seeded_rands(seed, rows, cols):
+    np.random.seed(seed)
+    return np.array([np.random.rand(cols) for _ in range(rows)]).reshape(rows, cols)
+
+
+def case_harmonic(out, snd, name, window, M, N, t, minSineDur, nH, minf0, maxf0, f0et, harmDevSlope, kind="harmonic", stocf=0.2):
+    d = os.path.join(out, name)
+    Ns, H = 512, 128
+    fs, x = UF.wavread(snd)
+    w = get_window(window, M)
+    save_params(d, model=kind, fs=fs, window=window, M=M, N=N, t=t, minSineDur=minSineDur, nH=nH, minf0=minf0,
+                maxf0=maxf0, f0et=f0et, harmDevSlope=harmDevSlope, stocf=stocf, H=H, Ns=Ns)
+    save(d, "x", x)
+    save(d, "w", w)
+    f0 = HM.f0Detection(x, fs, w, N, H, t, minf0, maxf0, f0et)
+    save(d, "f0", f0)
+    hfreq, hmag, hphase = HM.harmonicModelAnal(x, fs, w, N, H, t, nH, minf0, maxf0, f0et, harmDevSlope, minSineDur)
+    save(d, "tfreq", hfreq)
+    save(d, "tmag", hmag)
+    save(d, "tphase", hphase)
+    yh = SM.sineModelSynth(hfreq, hmag, hphase, Ns, H, fs)
+    save(d, "ys", yh)
+    if kind == "hpr":
+        hf2, hm2, hp2, xr = HPR.hprModelAnal(x, fs, w, N, H, t, minSineDur, nH, minf0, maxf0, f0et, harmDevSlope)
+        y, _ = HPR.hprModelSynth(hf2, hm2, hp2, xr, Ns, H, fs)
+        save(d, "xr", xr)
+        save(d, "y", y)
+    if kind == "hps":
+        hf2, hm2, hp2, stocEnv = HPS.hpsModelAnal(x, fs, w, N, H, t, nH, minf0, maxf0, f0et, harmDevSlope, minSineDur, Ns, stocf)
+        save(d, "stocEnv", stocEnv)
+        np.random.seed(3)
+        yst = STM.stochasticModelSynth(stocEnv, H, H * 2)
+        save(d, "yst", yst)
+        save(d, "rands", seeded_rands(3, stocEnv.shape[0], H + 1))
+
+
+def case_stochastic(out, snd, name, H, N, stocf, melScale):
+    d = os.path.join(out, name)
+    fs, x = UF.wavread(snd)
+    save_params(d, model="stochastic", fs=fs, H=H, N=N, stocf=stocf, melScale=melScale)
+    save(d, "x", x)
+    stocEnv = STM.stochasticModelAnal(x, H, N, stocf, fs, melScale)
+    save(d, "stocEnv", stocEnv)
+    np.random.seed(7)
+    y = STM.stochasticModelSynth(stocEnv, H, N, fs, melScale)
+    save(d, "y", y)
+    save(d, "rands", seeded_rands(7, stocEnv.shape[0], N // 2 + 1))
+
+
+def case_sps(out, snd, name, window, M, N, t, minSineDur, maxnSines, freqDevOffset, freqDevSlope, stocf):
+    d = os.path.join(out, name)
+    Ns, H = 512, 128
+    fs, x = UF.wavread(snd)
+    w = get_window(window, M)
+    save_params(d, model="sps", fs=fs, window=window, M=M, N=N, t=t, minSineDur=minSineDur, maxnSines=maxnSines,
+                freqDevOffset=freqDevOffset, freqDevSlope=freqDevSlope, stocf=stocf, H=H, Ns=Ns)
+    save(d, "x", x)
+    save(d, "w", w)
+    tfreq, tmag, tphase, stocEnv = SPS.spsModelAnal(x, fs, w, N, H, t, minSineDur, maxnSines, freqDevOffset, freqDevSlope, stocf)
+    save(d, "tfreq", tfreq)
+    save(d, "stocEnv", stocEnv)
+    np.random.seed(5)
+    yst = STM.stochasticModelSynth(stocEnv, H, H * 2)
+    save(d, "yst", yst)
+    save(d, "rands", seeded_rands(5, stocEnv.shape[0], H + 1))
+    # residual-envelope helper (utilFunctions.stochasticResidualAnal)
+    env2 = UF.stochasticResidualAnal(x, Ns, H, tfreq, tmag, tphase, fs, stocf)
+    save(d, "resEnv", env2)
+
+
 def main():
     snd_dir, out = sys.argv[1], sys.argv[2]
     s = lambda n: os.path.join(snd_dir, n)
@@ -111,6 +186,21 @@ def main():
     case_sine(out, s("bendir.wav"), "spr_default", "hamming", 2001, 2048, -80, 0.02, 150, 10, 0.001, spr=True)
     case_sine(out, s("bendir.wav"), "spr_hann", "hann", 1501, 2048, -90, 0.01, 50, 10, 0.001, spr=True)
     case_sine(out, s("sax-phrase-short.wav"), "spr_bh", "blackmanharris", 1201, 4096, -100, 0.05, 100, 20, 0.01, spr=True)
+    # Harmonic: default + 2 extra
+    case_harmonic(out, s("vignesh.wav"), "harm_default", "blackman", 1201, 2048, -90, 0.1, 100, 130, 300, 7, 0.01)
+    case_harmonic(out, s("vignesh.wav"), "harm_hamming", "hamming", 1501, 2048, -80, 0.05, 60, 100, 400, 5, 0.02)
+    case_harmonic(out, s("sax-phrase-short.wav"), "harm_sax", "blackmanharris", 1201, 2048, -100, 0.1, 80, 300, 800, 10, 0.01)
+    # Stochastic: default + 2 extra
+    case_stochastic(out, s("ocean.wav"), "stoc_default", 256, 512, 0.1, 1)
+    case_stochastic(out, s("ocean.wav"), "stoc_linear", 256, 1024, 0.2, 0)
+    case_stochastic(out, s("bendir.wav"), "stoc_mel", 512, 2048, 0.05, 1)
+    # SPS / HPR / HPS defaults (+1 extra each)
+    case_sps(out, s("bendir.wav"), "sps_default", "hamming", 2001, 2048, -80, 0.02, 150, 10, 0.001, 0.2)
+    case_sps(out, s("bendir.wav"), "sps_bh", "blackmanharris", 1501, 4096, -90, 0.05, 80, 20, 0.01, 0.5)
+    case_harmonic(out, s("sax-phrase-short.wav"), "hpr_default", "blackman", 601, 1024, -100, 0.1, 100, 350, 700, 5, 0.01, kind="hpr")
+    case_harmonic(out, s("vignesh.wav"), "hpr_vignesh", "blackman", 1201, 2048, -90, 0.1, 100, 130, 300, 7, 0.01, kind="hpr")
+    case_harmonic(out, s("sax-phrase-short.wav"), "hps_default", "blackman", 601, 1024, -100, 0.1, 100, 350, 700, 5, 0.01, kind="hps", stocf=0.2)
+    case_harmonic(out, s("sax-phrase-short.wav"), "hps_stocf", "hann", 801, 2048, -90, 0.05, 50, 300, 800, 8, 0.02, kind="hps", stocf=0.6)
     print("golden data written to", out)
 
 

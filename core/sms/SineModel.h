@@ -16,7 +16,8 @@ struct Cancel { CancelFn fn = nullptr; void* ctx = nullptr; bool operator()() co
 // sms-tools: sineModel.py::sineModelAnal (loop part). inclusiveEnd=false -> `pin < pend`
 // (sine), true -> `pin <= pend` (harmonic).
 void analysisSpectra (const std::vector<double>& x, const std::vector<double>& w, int N, int H,
-                      bool inclusiveEnd, Matrix& mX, Matrix& pX, const Cancel& cancel = {});
+                      bool inclusiveEnd, Matrix& mX, Matrix& pX, const Cancel& cancel = {},
+                      bool pythonSum = false); // harmonicModelAnal normalises with builtin sum()
 
 // peakDetection + peakInterp for every frame (ipfreq = fs*iploc/N)
 std::vector<Peaks> detectPeaks (const Matrix& mX, const Matrix& pX, double fs, int N, double t,

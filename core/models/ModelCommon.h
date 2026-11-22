@@ -51,6 +51,7 @@ std::shared_ptr<const T> stage (StageCache& cache, RenderStats& stats, CancelTok
 }
 
 std::unique_ptr<IModel> createStftModel();
-std::unique_ptr<IModel> createSineModel (bool withResidual); // Sine / SPR
+std::unique_ptr<IModel> createSinusoidalModel (const std::string& id); // sine/harmonic/spr/sps/hpr/hps
+std::unique_ptr<IModel> createStochasticModel();
 
 } // namespace sms::models

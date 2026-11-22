@@ -6,11 +6,13 @@
 
 - **Phase 2 / MILESTONE A** — Standalone opens, bendir.wav loads automatically (embedded BinaryData), Sine/SPR/STFT render; parameter changes go through threshold + 120 ms coalescing + latest-wins/cancel (RenderScheduler), spectrogram image + playback buffers built on the worker, lock-free player with 30 ms crossfade, Sines/Residual gain + S/M, Dry/Wet, A/B, meter, status bar with per-stage ms. Display bar (background, max freq, colormap, dB min, auto dB, track colour, sweep). `--snapshot` and `--selftest` modes for unattended UI checks.
 
+- **Phase 3** — Harmonic (TWM_C port, f0Twm, f0Detection, harmonicDetection, harmonicModelAnal), Stochastic (scipy resample + not-a-knot spline = splrep/splev, mel grids, analysis/synthesis), SPS, HPR, HPS. All 8 tabs active. Golden tests for every model (f0 ≥ 99 % equal, tracks identical, SNR > 60 dB, env RMS < 0.5 dB). `docs/deviations.md`.
+
 ## Tests
 `cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests — all pass.
 
 ## Next step
-Phase 3: Harmonic (f0Twm/TWM, harmonicDetection), Stochastic (resample + spline), SPS, HPR, HPS + golden tests + UI tabs.
+Phase 4: full UI/listening behaviour — sweep polish, residual (input − sines) view, mix tests, RT allocation guard test.
 
 ## How to build
 ```

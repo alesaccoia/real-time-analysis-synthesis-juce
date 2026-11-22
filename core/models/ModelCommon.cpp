@@ -23,9 +23,8 @@ bool isModelImplemented (const std::string& id) { return createModel (id) != nul
 std::unique_ptr<IModel> createModel (const std::string& id)
 {
     if (id == "stft") return models::createStftModel();
-    if (id == "sine") return models::createSineModel (false);
-    if (id == "spr")  return models::createSineModel (true);
-    return nullptr;
+    if (id == "stochastic") return models::createStochasticModel();
+    return models::createSinusoidalModel (id);
 }
 
 namespace models {

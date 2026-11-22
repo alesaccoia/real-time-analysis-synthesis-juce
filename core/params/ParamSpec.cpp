@@ -179,12 +179,13 @@ std::vector<ParamWarning> ConstraintSolver::softWarnings (const ParameterSchema&
         if (get (v, "M", 0) < need)
             w.push_back ({ "M", "M < Bs*fs/minf0 (" + std::to_string ((int) std::ceil (need)) + "): harmonics may not be resolved" });
     }
-    // rule 5 (STFT only; Stochastic has no window)
-    if (schema.has ("M") && schema.has ("H"))
+    // rule 5 (STFT: window M; Stochastic: hann window of size N, Bs = 4)
+    if (schema.has ("H") && (schema.has ("M") || schema.has ("N")))
     {
-        const double lim = get (v, "M", 0) / (Bs / 2.0);
+        const bool stft = schema.has ("M");
+        const double lim = stft ? get (v, "M", 0) / (Bs / 2.0) : get (v, "N", 0) / 2.0;
         if (get (v, "H", 0) > lim)
-            w.push_back ({ "H", "H > M/(Bs/2) (" + std::to_string ((int) lim) + "): windows do not overlap enough" });
+            w.push_back ({ "H", std::string (stft ? "H > M/(Bs/2) (" : "H > N/2 (") + std::to_string ((int) lim) + "): windows do not overlap enough" });
     }
     // rule 8
     if (schema.has ("nH") && schema.has ("minf0"))

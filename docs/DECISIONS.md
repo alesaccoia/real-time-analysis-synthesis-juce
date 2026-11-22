@@ -18,3 +18,8 @@ Format: date — decision — alternative — reason.
 - 2026-11-22 — Startup model is Sine with bendir.wav — STFT/piano — SPEC Milestone A acceptance.
 - 2026-11-22 — UI self-checks run the real Standalone with `--snapshot <dir>` / `--selftest <log>` (CTest `ui_snapshot`, `standalone_selftest`) instead of a separate offscreen target — separate console target — tests the actual app, no duplicate JUCE module build.
 - 2026-11-22 — `auval` not run: it needs the AU copied into ~/Library/Audio/Plug-Ins/Components, i.e. writing outside RTAnalSynth/ — run it — working rule (no files outside RTAnalSynth/). Command for the user in MORNING_REPORT.
+- 2026-11-22 — Stochastic tab: H hard range [1, N]; soft warning when H > N/2 (hann overlap) — H ≥ N/4 hard limit — sms-tools crashes for N > 4H; we fixed the buffer size instead (deviations.md #3), so the user keeps full freedom.
+- 2026-11-22 — HPS uses the short labels of the sms-tools HPS GUI ("M:", "N:", "Threshold (dB):" …) — reuse the long HPR labels — SPEC: labels exactly as in the sms-tools GUI.
+- 2026-11-22 — Stochastic tab "Approximation scale" and "Amplitude normalization" are choice parameters ("0: linear"/"1: mel", "0: no"/"1: yes") — integer entry — only 0/1 are valid in sms-tools.
+- 2026-11-22 — Golden comparison for stochastic synthesis is sample based (SNR > 60 dB) by replaying numpy's random numbers — envelope-based only — stricter and deterministic; envelope RMS < 0.5 dB is checked too.
+- 2026-11-22 — Harmonic models: hard ranges nH ∈ [1,500], minf0 ∈ [0,20000], maxf0 ∈ [1, fs/2), f0et ∈ [0,100], harmDevSlope ∈ [0,0.1].

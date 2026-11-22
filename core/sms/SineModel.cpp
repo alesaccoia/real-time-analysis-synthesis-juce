@@ -9,7 +9,7 @@
 namespace sms {
 
 void analysisSpectra (const std::vector<double>& x, const std::vector<double>& wIn, int N, int H,
-                      bool inclusiveEnd, Matrix& mX, Matrix& pX, const Cancel& cancel)
+                      bool inclusiveEnd, Matrix& mX, Matrix& pX, const Cancel& cancel, bool pythonSum)
 {
     const int M = (int) wIn.size();
     const int hM1 = (M + 1) / 2, hM2 = M / 2;
@@ -20,7 +20,9 @@ void analysisSpectra (const std::vector<double>& x, const std::vector<double>& w
     const int pend = (int) xp.size() - hM1;
     // the caller normalises w; dftAnal normalises it again
     std::vector<double> w = wIn;
-    const double s = sumNumpy (w.data(), M);
+    double s = 0.0;
+    if (pythonSum) for (double v : w) s += v;
+    else s = sumNumpy (w.data(), M);
     for (auto& v : w) v /= s;
     int nFrames = 0;
     for (int p = pin; inclusiveEnd ? p <= pend : p < pend; p += H) ++nFrames;

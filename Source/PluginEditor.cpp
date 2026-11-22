@@ -47,7 +47,7 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
     bgBox.onChange = [this] { updateDisplaySettings(); };
     bgBox.setTooltip ("Spectrogram background");
     addAndMakeVisible (bgBox);
-    for (auto f : { 1000, 2000, 5000, 10000, 22050 }) maxFreqBox.addItem (juce::String (f) + " Hz", f);
+    for (auto f : { 1000, 2000, 5000, 10000, 15000, 22050 }) maxFreqBox.addItem (juce::String (f) + " Hz", f);
     maxFreqBox.setSelectedId (5000, juce::dontSendNotification);
     maxFreqBox.setTooltip ("Max displayed frequency (capped at fs/2)");
     maxFreqBox.onChange = [this] { updateDisplaySettings(); };
@@ -145,6 +145,10 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
     if (shownModel != proc.getModelId())
     {
         shownModel = proc.getModelId();
+        // sms-tools plot ranges: 10 kHz for Stochastic/SPS, 15 kHz for HPS, 5 kHz otherwise
+        const int mf = (shownModel == "stochastic" || shownModel == "sps") ? 10000 : shownModel == "hps" ? 15000 : 5000;
+        maxFreqBox.setSelectedId (mf, juce::dontSendNotification);
+        updateDisplaySettings();
         paramPanel.rebuild();
         if (auto m = sms::createModel (shownModel)) mixPanel.setComponents (m->components());
         resized();

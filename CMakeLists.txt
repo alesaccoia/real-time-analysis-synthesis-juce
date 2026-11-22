@@ -20,6 +20,10 @@ set_target_properties(essentia PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${ESSENTIA_ROOT}/include;${ESSENTIA_ROOT}/include/essentia")
 target_link_libraries(essentia INTERFACE PkgConfig::EIGEN3 "-framework Accelerate")
 
+add_executable(smsrender tools/smsrender.cpp)
+target_link_libraries(smsrender PRIVATE smscore)
+target_include_directories(smsrender PRIVATE tools)
+
 add_executable(essentia_audit tools/essentia_audit.cpp)
 target_link_libraries(essentia_audit PRIVATE essentia)
 

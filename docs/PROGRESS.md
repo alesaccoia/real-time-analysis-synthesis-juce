@@ -12,11 +12,13 @@
 
 - **Phase 5** — MIDI Learn: right-click any parameter or mix fader → learn (absolute, relative 64±n, relative two's complement), forget; "MIDI" menu with the MiniLab profile (knob slots 1–8 → the 8 most important parameters of the active model, faders → Sines/Residual/Stochastic gain + Dry/Wet; CCs learned, never assumed). CCs travel from processBlock through a lock-free FIFO to the message thread and go through the same scheduler path. Mappings + parameters + mix saved/restored with the plugin state. Unit tests (`[midi]`) + self-test steps.
 
+- **Phase 6** — `bench` tool, `docs/PERFORMANCE.md` (before/after). SPR 5 s cold render 152 → 30 ms; all models < 35 ms cold. Micro-optimisations + chunked parallelism (deterministic).
+
 ## Tests
 `cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests, rt_tests — all pass.
 
 ## Next step
-Phase 6: performance — benchmark tool, stage-cache check, optimise display-only spectra, PERFORMANCE.md.
+Phase 7: Essentia backend (Sine/SPR/SPS, experimental Harmonic) behind the same IModel interface + docs/learning-guide.md.
 
 ## How to build
 ```

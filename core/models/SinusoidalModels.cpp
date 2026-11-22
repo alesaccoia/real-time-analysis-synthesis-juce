@@ -196,8 +196,8 @@ public:
                 // GUI: STFT.stftAnal(xr, w, N, H) for the residual spectrogram
                 const uint64_t kResSpec = KeyHasher().add (cleanKey).add (kSpectra).h;
                 auto resImage = stage<SpectrogramData> (cache, st, cancel, "residualImage", kResSpec, [&] {
-                    Matrix mXr, pXr;
-                    stftAnal (*resid, w, N, H, mXr, pXr);
+                    Matrix mXr;
+                    stftAnalMag (*resid, w, N, H, mXr);
                     return toSpectrogram (mXr, fs, N, H);
                 });
                 auto xr = toFloat (*resid, x.size());

@@ -17,7 +17,8 @@ class DftAnalyzer
 {
 public:
     DftAnalyzer (const std::vector<double>& w, int N);
-    // x: M samples; mX, pX: N/2+1 values each (dB, unwrapped rad)
+    // x: M samples; mX, pX: N/2+1 values each (dB, unwrapped rad). pX may be null
+    // (magnitude only, for display spectrograms).
     void analyze (const double* x, double* mX, double* pX);
     int M, N, hN;
 
@@ -32,6 +33,8 @@ std::vector<double> dftSynth (const double* mX, const double* pX, int hN, int M)
 // sms-tools: stft.py::stftAnal (w: raw window, normalised inside). Loop: pin <= pend.
 void stftAnal (const std::vector<double>& x, const std::vector<double>& w, int N, int H,
                Matrix& mX, Matrix& pX);
+// stftAnal magnitudes only (display spectrograms; same frames as stftAnal)
+void stftAnalMag (const std::vector<double>& x, const std::vector<double>& w, int N, int H, Matrix& mX);
 // sms-tools: stft.py::stftSynth
 std::vector<double> stftSynth (const Matrix& mY, const Matrix& pY, int M, int H);
 

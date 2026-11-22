@@ -82,3 +82,19 @@ TEST_CASE ("STFT model output equals stft() of sms-tools", "[models][golden]")
     CHECK (e < 1e-5);
     CHECK (y.size() == in.x->size());
 }
+
+TEST_CASE ("parallel rendering is deterministic", "[models]")
+{
+    for (auto id : { "spr", "hps", "stochastic" })
+    {
+        INFO (id);
+        auto m = createModel (id);
+        const char* c = std::string (id) == "stochastic" ? "stoc_default" : std::string (id) == "hps" ? "hps_default" : "spr_default";
+        auto in = goldenInput (c, 21);
+        StageCache c1, c2;
+        CancelToken cancel;
+        auto a = m->render (in, m->schema().defaults(), c1, cancel);
+        auto b = m->render (in, m->schema().defaults(), c2, cancel);
+        CHECK (*a->components.at (Component::output) == *b->components.at (Component::output));
+    }
+}

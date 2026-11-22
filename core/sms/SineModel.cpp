@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include "../dsp/Parallel.h"
 
 namespace sms {
 
@@ -29,28 +30,32 @@ void analysisSpectra (const std::vector<double>& x, const std::vector<double>& w
     const int hN = N / 2 + 1;
     mX = Matrix (nFrames, hN);
     pX = Matrix (nFrames, hN);
-    DftAnalyzer dft (w, N);
-    for (int f = 0; f < nFrames; ++f, pin += H)
-    {
-        if ((f & 31) == 0 && cancel()) return;
-        dft.analyze (xp.data() + pin - hM1, mX.row (f), pX.row (f));
-    }
+    dsp::parallelChunks (nFrames, 16, [&] (int, int b, int e) {
+        DftAnalyzer dft (w, N);
+        for (int f = b; f < e; ++f)
+        {
+            if ((f & 31) == 0 && cancel()) return;
+            dft.analyze (xp.data() + pin + f * H - hM1, mX.row (f), pX.row (f));
+        }
+    });
 }
 
 std::vector<Peaks> detectPeaks (const Matrix& mX, const Matrix& pX, double fs, int N, double t,
                                 const Cancel& cancel)
 {
     std::vector<Peaks> out ((size_t) mX.rows);
-    std::vector<double> iploc;
-    for (int f = 0; f < mX.rows; ++f)
-    {
-        if ((f & 31) == 0 && cancel()) return out;
-        auto ploc = peakDetection (mX.row (f), mX.cols, t);
-        auto& P = out[(size_t) f];
-        peakInterp (mX.row (f), pX.row (f), mX.cols, ploc, iploc, P.mag, P.phase);
-        P.freq.resize (iploc.size());
-        for (size_t i = 0; i < iploc.size(); ++i) P.freq[i] = fs * iploc[i] / (double) N;
-    }
+    dsp::parallelChunks (mX.rows, 64, [&] (int, int b, int e) {
+        std::vector<double> iploc;
+        for (int f = b; f < e; ++f)
+        {
+            if ((f & 31) == 0 && cancel()) return;
+            auto ploc = peakDetection (mX.row (f), mX.cols, t);
+            auto& P = out[(size_t) f];
+            peakInterp (mX.row (f), pX.row (f), mX.cols, ploc, iploc, P.mag, P.phase);
+            P.freq.resize (iploc.size());
+            for (size_t i = 0; i < iploc.size(); ++i) P.freq[i] = fs * iploc[i] / (double) N;
+        }
+    });
     return out;
 }
 
@@ -213,18 +218,27 @@ std::vector<double> sineModelSynth (const Matrix& tfreq, const Matrix& tmag, con
     const int L = tfreq.rows;
     std::vector<double> y ((size_t) (H * (L + 3)), 0.0);
     auto sw = synthesisWindow (N, H);
-    std::vector<fft::cplx> Y ((size_t) N), yw ((size_t) N);
-    int pout = 0;
-    for (int idx = 0; idx < L; ++idx, pout += H)
-    {
-        if ((idx & 31) == 0 && cancel()) break;
-        genSpecSines (tfreq.row (idx), tmag.row (idx), tphase.row (idx), tfreq.cols, N, fs, Y.data());
-        fft::ifft (Y.data(), N, yw.data());
-        fftshiftInPlace (yw.data(), N);
-        if (pout >= (int) y.size()) break;
-        const int valid = std::min (N, (int) y.size() - pout);
-        for (int i = 0; i < valid; ++i) y[(size_t) (pout + i)] += sw[(size_t) i] * yw[(size_t) i].real();
-    }
+    // frames are independent (analysis phases are used): chunked overlap-add into private
+    // buffers, then summed in chunk order (deterministic)
+    std::vector<std::vector<double>> part ((size_t) dsp::numWorkers());
+    const int used = dsp::parallelChunks (L, 64, [&] (int c, int b, int e) {
+        auto& yc = part[(size_t) c];
+        yc.assign (y.size(), 0.0);
+        std::vector<fft::cplx> Y ((size_t) N), yw ((size_t) N);
+        for (int idx = b; idx < e; ++idx)
+        {
+            if ((idx & 31) == 0 && cancel()) return;
+            const int pout = idx * H;
+            genSpecSines (tfreq.row (idx), tmag.row (idx), tphase.row (idx), tfreq.cols, N, fs, Y.data());
+            fft::ifft (Y.data(), N, yw.data());
+            fftshiftInPlace (yw.data(), N);
+            if (pout >= (int) yc.size()) break;
+            const int valid = std::min (N, (int) yc.size() - pout);
+            for (int i = 0; i < valid; ++i) yc[(size_t) (pout + i)] += sw[(size_t) i] * yw[(size_t) i].real();
+        }
+    });
+    for (int c = 0; c < used; ++c)
+        for (size_t i = 0; i < y.size(); ++i) y[i] += part[(size_t) c][i];
     if ((int) y.size() <= 2 * hN) return {};
     return std::vector<double> (y.begin() + hN, y.end() - hN);
 }

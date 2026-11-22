@@ -3,6 +3,7 @@
 #include "../dsp/Windows.h"
 #include "Dft.h"
 #include <cmath>
+#include "../dsp/Parallel.h"
 
 namespace sms {
 
@@ -126,21 +127,30 @@ std::vector<double> sineSubtraction (const std::vector<double>& xIn, int N, int 
     auto tri = dsp::triangSym (2 * H);
     for (int i = 0; i < 2 * H; ++i) sw[(size_t) (hN - H + i)] = tri[(size_t) i] / w[(size_t) (hN - H + i)];
 
-    std::vector<double> xr (x.size(), 0.0), xw ((size_t) N);
-    std::vector<fft::cplx> X ((size_t) N), Yh ((size_t) N), xrw ((size_t) N);
-    int pin = 0;
-    for (int idx = 0; idx < sfreq.rows; ++idx, pin += H)
-    {
-        if (pin + N > (int) x.size()) break;
-        for (int i = 0; i < N; ++i) xw[(size_t) i] = x[(size_t) (pin + i)] * w[(size_t) i];
-        fftshiftInPlace (xw.data(), N);
-        fft::fftReal (xw.data(), N, X.data());
-        genSpecSines (sfreq.row (idx), smag.row (idx), sphase.row (idx), sfreq.cols, N, fs, Yh.data());
-        for (int i = 0; i < N; ++i) X[(size_t) i] -= Yh[(size_t) i];
-        fft::ifft (X.data(), N, xrw.data());
-        fftshiftInPlace (xrw.data(), N);
-        for (int i = 0; i < N; ++i) xr[(size_t) (pin + i)] += xrw[(size_t) i].real() * sw[(size_t) i];
-    }
+    std::vector<double> xr (x.size(), 0.0);
+    // frame chunks in parallel, private overlap-add buffers summed in chunk order
+    std::vector<std::vector<double>> part ((size_t) dsp::numWorkers());
+    const int used = dsp::parallelChunks (sfreq.rows, 64, [&] (int c, int b, int e) {
+        auto& xc = part[(size_t) c];
+        xc.assign (x.size(), 0.0);
+        std::vector<double> xw ((size_t) N);
+        std::vector<fft::cplx> X ((size_t) N), Yh ((size_t) N), xrw ((size_t) N);
+        for (int idx = b; idx < e; ++idx)
+        {
+            const int pin = idx * H;
+            if (pin + N > (int) x.size()) break;
+            for (int i = 0; i < N; ++i) xw[(size_t) i] = x[(size_t) (pin + i)] * w[(size_t) i];
+            fftshiftInPlace (xw.data(), N);
+            fft::fftReal (xw.data(), N, X.data());
+            genSpecSines (sfreq.row (idx), smag.row (idx), sphase.row (idx), sfreq.cols, N, fs, Yh.data());
+            for (int i = 0; i < N; ++i) X[(size_t) i] -= Yh[(size_t) i];
+            fft::ifft (X.data(), N, xrw.data());
+            fftshiftInPlace (xrw.data(), N);
+            for (int i = 0; i < N; ++i) xc[(size_t) (pin + i)] += xrw[(size_t) i].real() * sw[(size_t) i];
+        }
+    });
+    for (int c = 0; c < used; ++c)
+        for (size_t i = 0; i < xr.size(); ++i) xr[i] += part[(size_t) c][i];
     return std::vector<double> (xr.begin() + hN, xr.end() - hN);
 }
 

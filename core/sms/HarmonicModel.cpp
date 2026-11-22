@@ -174,13 +174,12 @@ void harmonicDetection (const Peaks& p, double f0, int nH, const std::vector<dou
     int hi = 0;
     while (f0 > 0 && hi < nH && hf[(size_t) hi] < fs / 2)
     {
-        size_t pei = 0;
-        double best = std::fabs (p.freq[0] - hf[(size_t) hi]);
-        for (size_t k = 1; k < p.freq.size(); ++k)
-        {
-            const double d = std::fabs (p.freq[k] - hf[(size_t) hi]);
-            if (d < best) { best = d; pei = k; }
-        }
+        // np.argmin(abs(pfreq - hf)): peaks come from ascending bins, so pfreq is sorted ->
+        // binary search; on a tie argmin returns the lower index
+        const double target = hf[(size_t) hi];
+        size_t pei = (size_t) (std::lower_bound (p.freq.begin(), p.freq.end(), target) - p.freq.begin());
+        if (pei == p.freq.size()) pei = p.freq.size() - 1;
+        else if (pei > 0 && std::fabs (p.freq[pei - 1] - target) <= std::fabs (p.freq[pei] - target)) pei = pei - 1;
         const double dev1 = std::fabs (p.freq[pei] - hf[(size_t) hi]);
         const double dev2 = hfreqp[(size_t) hi] > 0 ? std::fabs (p.freq[pei] - hfreqp[(size_t) hi]) : fs;
         const double threshold = f0 / 3 + harmDevSlope * p.freq[pei];

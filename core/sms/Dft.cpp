@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cfloat>
 #include <algorithm>
+#include "../dsp/Parallel.h"
 
 namespace sms {
 
@@ -51,11 +52,12 @@ void unwrapPhase (double* p, int n)
     {
         const double cur = p[i];
         const double dd = cur - prev;
-        double ddmod = npMod (dd + kPi, 2.0 * kPi) - kPi;
-        if (ddmod == -kPi && dd > 0) ddmod = kPi;
-        double corr = ddmod - dd;
-        if (std::fabs (dd) < kPi) corr = 0.0;
-        cum += corr;
+        if (std::fabs (dd) >= kPi) // otherwise numpy's correction is exactly 0
+        {
+            double ddmod = npMod (dd + kPi, 2.0 * kPi) - kPi;
+            if (ddmod == -kPi && dd > 0) ddmod = kPi;
+            cum += ddmod - dd;
+        }
         prev = cur;
         p[i] = cur + cum;
     }
@@ -79,14 +81,15 @@ void DftAnalyzer::analyze (const double* x, double* mX, double* pX)
     const double eps = DBL_EPSILON, tol = 1e-14;
     for (int k = 0; k < hN; ++k)
     {
-        const double a = std::max (std::abs (X[(size_t) k]), eps);
-        mX[k] = 20.0 * std::log10 (a);
         double re = X[(size_t) k].real(), im = X[(size_t) k].imag();
+        const double a = std::max (std::sqrt (re * re + im * im), eps); // |X| (hypot is much slower)
+        mX[k] = 20.0 * std::log10 (a);
+        if (pX == nullptr) continue;
         if (std::fabs (re) < tol) re = 0.0;
         if (std::fabs (im) < tol) im = 0.0;
         pX[k] = std::atan2 (im, re);
     }
-    unwrapPhase (pX, hN);
+    if (pX != nullptr) unwrapPhase (pX, hN);
 }
 
 // sms-tools: dftModel.py::dftSynth
@@ -122,9 +125,32 @@ void stftAnal (const std::vector<double>& x, const std::vector<double>& wIn, int
     const int nFrames = pin > pend ? 0 : 1 + (pend - pin) / H;
     mX = Matrix (nFrames, hN);
     pX = Matrix (nFrames, hN);
-    DftAnalyzer dft (w, N);
-    for (int f = 0; f < nFrames; ++f, pin += H)
-        dft.analyze (xp.data() + pin - hM1, mX.row (f), pX.row (f));
+    dsp::parallelChunks (nFrames, 16, [&] (int, int b, int e) {
+        DftAnalyzer dft (w, N);
+        for (int f = b; f < e; ++f)
+            dft.analyze (xp.data() + pin + f * H - hM1, mX.row (f), pX.row (f));
+    });
+}
+
+void stftAnalMag (const std::vector<double>& x, const std::vector<double>& wIn, int N, int H, Matrix& mX)
+{
+    const int M = (int) wIn.size();
+    const int hM1 = (M + 1) / 2, hM2 = M / 2;
+    std::vector<double> xp ((size_t) hM2, 0.0);
+    xp.insert (xp.end(), x.begin(), x.end());
+    xp.insert (xp.end(), (size_t) hM2, 0.0);
+    const int pin = hM1;
+    const int pend = (int) xp.size() - hM1;
+    std::vector<double> w = wIn;
+    const double s = sumNumpy (w.data(), M);
+    for (auto& v : w) v /= s;
+    const int nFrames = pin > pend ? 0 : 1 + (pend - pin) / H;
+    mX = Matrix (nFrames, N / 2 + 1);
+    dsp::parallelChunks (nFrames, 16, [&] (int, int b, int e) {
+        DftAnalyzer dft (w, N);
+        for (int f = b; f < e; ++f)
+            dft.analyze (xp.data() + pin + f * H - hM1, mX.row (f), nullptr);
+    });
 }
 
 // sms-tools: stft.py::stftSynth

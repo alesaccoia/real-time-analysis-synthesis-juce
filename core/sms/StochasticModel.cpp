@@ -5,6 +5,7 @@
 #include "../dsp/Resample.h"
 #include "../dsp/Windows.h"
 #include <cmath>
+#include "../dsp/Parallel.h"
 #include <random>
 #include <stdexcept>
 
@@ -52,12 +53,14 @@ Matrix stochasticModelAnal (const std::vector<double>& xIn, int H, int N, double
     int nFrames = 0;
     for (int p = pin; p <= pend; p += H) ++nFrames;
     Matrix env (nFrames, envSize);
+    dsp::parallelChunks (nFrames, 32, [&] (int, int b, int e) {
     std::vector<double> xw ((size_t) N), mX ((size_t) hN), tmp ((size_t) hN);
     std::vector<fft::cplx> X ((size_t) hN);
-    for (int f = 0; f < nFrames; ++f, pin += H)
+    for (int f = b; f < e; ++f)
     {
-        if (cancel && (f & 31) == 0 && cancel (ctx)) return env;
-        for (int i = 0; i < N; ++i) xw[(size_t) i] = x[(size_t) (pin - no2 + i)] * w[(size_t) i];
+        if (cancel && (f & 31) == 0 && cancel (ctx)) return;
+        const int p0 = pin + f * H;
+        for (int i = 0; i < N; ++i) xw[(size_t) i] = x[(size_t) (p0 - no2 + i)] * w[(size_t) i];
         fft::rfft (xw.data(), N, X.data());
         for (int k = 0; k < hN; ++k)
         {
@@ -75,6 +78,7 @@ Matrix stochasticModelAnal (const std::vector<double>& xIn, int H, int N, double
             e = dsp::resampleFft (mX.data(), hN, envSize);
         std::copy (e.begin(), e.end(), env.row (f));
     }
+    });
     return env;
 }
 
@@ -92,11 +96,18 @@ std::vector<double> stochasticModelSynth (const Matrix& stocEnv, int H, int N, d
     std::vector<double> binMel, uniMel;
     if (melScale) melGrids (hN, fs, N, binMel, uniMel);
     if (mYOut) *mYOut = Matrix (L, hN);
+    // the random phases are drawn sequentially (same order as numpy), the frames then run in parallel
+    Matrix rnd (L, hN);
+    for (auto& r : rnd.data) r = rand();
+    std::vector<std::vector<double>> part ((size_t) dsp::numWorkers());
+    const int used = dsp::parallelChunks (L, 32, [&] (int c, int b, int e) {
+    auto& yc = part[(size_t) c];
+    yc.assign (y.size(), 0.0);
     std::vector<fft::cplx> Y ((size_t) N), yt ((size_t) N);
     std::vector<double> pY ((size_t) hN), mY ((size_t) hN);
-    int pout = 0;
-    for (int idx = 0; idx < L; ++idx, pout += H)
+    for (int idx = b; idx < e; ++idx)
     {
+        const int pout = idx * H;
         auto r = dsp::resampleFft (stocEnv.row (idx), stocEnv.cols, hN);
         if (melScale)
         {
@@ -106,7 +117,7 @@ std::vector<double> stochasticModelSynth (const Matrix& stocEnv, int H, int N, d
         else
             std::copy (r.begin(), r.end(), mY.begin());
         if (mYOut) std::copy (mY.begin(), mY.end(), mYOut->row (idx));
-        for (int k = 0; k < hN; ++k) pY[(size_t) k] = 2 * kPi * rand();
+        for (int k = 0; k < hN; ++k) pY[(size_t) k] = 2 * kPi * rnd.at (idx, k);
         for (int k = 0; k < hN; ++k) Y[(size_t) k] = std::pow (10.0, mY[(size_t) k] / 20.0) * std::exp (fft::cplx (0.0, pY[(size_t) k]));
         // Y[hN:] = 10**(mY[-2:0:-1]/20) * exp(-1j*pY[-2:0:-1])
         for (int k = hN; k < N; ++k)
@@ -115,9 +126,12 @@ std::vector<double> stochasticModelSynth (const Matrix& stocEnv, int H, int N, d
             Y[(size_t) k] = std::pow (10.0, mY[(size_t) src] / 20.0) * std::exp (fft::cplx (0.0, -pY[(size_t) src]));
         }
         fft::ifft (Y.data(), N, yt.data());
-        if (pout + N > (int) y.size()) break;
-        for (int i = 0; i < N; ++i) y[(size_t) (pout + i)] += ws[(size_t) i] * yt[(size_t) i].real();
+        if (pout + N > (int) yc.size()) break;
+        for (int i = 0; i < N; ++i) yc[(size_t) (pout + i)] += ws[(size_t) i] * yt[(size_t) i].real();
     }
+    });
+    for (int c = 0; c < used; ++c)
+        for (size_t i = 0; i < y.size(); ++i) y[i] += part[(size_t) c][i];
     if ((int) y.size() <= 2 * no2) return {};
     return std::vector<double> (y.begin() + no2, y.end() - no2);
 }

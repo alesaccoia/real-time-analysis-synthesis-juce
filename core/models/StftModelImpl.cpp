@@ -46,8 +46,8 @@ public:
         });
         auto outSpec = stage<SpectrogramData> (cache, res->stats, cancel, "outputSpec", kSpec, [&] {
             std::vector<double> yd (y->begin(), y->end());
-            Matrix mY, pY;
-            stftAnal (yd, dsp::getWindow (wt, M), N, H, mY, pY);
+            Matrix mY;
+            stftAnalMag (yd, dsp::getWindow (wt, M), N, H, mY);
             return toSpectrogram (mY, in.fs, N, H);
         });
 

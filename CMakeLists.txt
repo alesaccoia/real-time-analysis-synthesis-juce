@@ -24,6 +24,10 @@ add_executable(smsrender tools/smsrender.cpp)
 target_link_libraries(smsrender PRIVATE smscore)
 target_include_directories(smsrender PRIVATE tools)
 
+add_executable(bench tools/bench.cpp)
+target_link_libraries(bench PRIVATE smscore)
+target_include_directories(bench PRIVATE tools)
+
 add_executable(essentia_audit tools/essentia_audit.cpp)
 target_link_libraries(essentia_audit PRIVATE essentia)
 

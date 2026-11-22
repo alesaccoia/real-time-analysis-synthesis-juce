@@ -52,8 +52,8 @@ public:
 
         // GUI: STFT.stftAnal(x, hann(N), N, H) for the input spectrogram
         auto inImage = stage<SpectrogramData> (cache, st, cancel, "inputImage", kIn, [&] {
-            Matrix mX, pX;
-            stftAnal (x, dsp::hannSym (N), N, H, mX, pX);
+            Matrix mX;
+            stftAnalMag (x, dsp::hannSym (N), N, H, mX);
             return toSpectrogram (mX, fs, N, H);
         });
         // sms-tools: stochasticModel.py::stochasticModelAnal / stochasticModelSynth (fixed seed)
@@ -76,8 +76,8 @@ public:
         });
         auto outImage = stage<SpectrogramData> (cache, st, cancel, "outputImage", kOut, [&] {
             std::vector<double> yd (y->begin(), y->end());
-            Matrix mX, pX;
-            stftAnal (yd, dsp::hannSym (N), N, H, mX, pX);
+            Matrix mX;
+            stftAnalMag (yd, dsp::hannSym (N), N, H, mX);
             return toSpectrogram (mX, fs, N, H);
         });
         auto envImage = stage<SpectrogramData> (cache, st, cancel, "envImage", kStoc, [&] {

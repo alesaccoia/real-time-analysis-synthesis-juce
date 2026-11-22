@@ -14,11 +14,13 @@
 
 - **Phase 6** — `bench` tool, `docs/PERFORMANCE.md` (before/after). SPR 5 s cold render 152 → 30 ms; all models < 35 ms cold. Micro-optimisations + chunked parallelism (deterministic).
 
+- **Phase 7** — Essentia backend (`backends/essentia`, CMake option `RTAS_WITH_ESSENTIA`, default ON): Sine/SPR/SPS via Essentia's SprModelAnal/Synth and SpsModelAnal/Synth, selectable in the UI (shares parameter values with smsPort). `essentia_tests`: Essentia sines correlate 0.997 with ours at lag 0. Harmonic via PitchYinFFT deferred (DECISIONS). Docs: learning-guide.md, ARCHITECTURE.md, README.md.
+
 ## Tests
-`cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests, rt_tests — all pass.
+`cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests, rt_tests, essentia_tests — all pass.
 
 ## Next step
-Phase 7: Essentia backend (Sine/SPR/SPS, experimental Harmonic) behind the same IModel interface + docs/learning-guide.md.
+All phases done. Open items: see MORNING_REPORT.md ("needs your eye") — auval in a DAW, Essentia Harmonic (PitchYinFFT), DFT slice view (optional), Advanced panel (H exposed).
 
 ## How to build
 ```

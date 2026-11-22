@@ -40,10 +40,11 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
     midiButton.onClick = [this] { showMidiMenu(); };
     addAndMakeVisible (midiButton);
     backendBox.addItem ("smsPort", 1);
-    backendBox.addItem ("Essentia (later)", 2);
-    backendBox.setItemEnabled (2, false);
+    backendBox.addItem ("Essentia", 2);
     backendBox.setSelectedId (1, juce::dontSendNotification);
-    backendBox.setTooltip ("Analysis backend: our C++ port of sms-tools (reference). Essentia comes in a later phase.");
+    backendBox.setTooltip ("Analysis backend: smsPort = our 1:1 C++ port of sms-tools (reference). "
+                           "Essentia = Essentia's own SprModel/SpsModel algorithms (Sine/SPR/SPS only), for comparison.");
+    backendBox.onChange = [this] { proc.setBackend (backendBox.getSelectedId() == 2 ? "essentia" : "smsPort"); };
     addAndMakeVisible (backendBox);
 
     // display controls (display tier: redraw only)
@@ -141,6 +142,9 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
     if (a.x) fl << "   (" << juce::String (a.fs / 1000.0, 1) << " kHz, " << juce::String (a.x->size() / a.fs, 2) << " s"
                 << (a.channels > 1 ? ", stereo -> mono" : "") << (a.truncated ? ", truncated to 30 s" : "") << ")";
     fileLabel.setText (fl, juce::dontSendNotification);
+    backendBox.setItemEnabled (2, AudioPluginAudioProcessor::essentiaAvailable()
+                                      && AudioPluginAudioProcessor::backendSupports ("essentia", proc.getModelId()));
+    backendBox.setSelectedId (proc.getBackend() == "essentia" ? 2 : 1, juce::dontSendNotification);
     const auto def = proc.defaultSoundFor (proc.getModelId());
     exampleButton.setButtonText ("Load example (" + juce::String (def) + ")");
     exampleButton.setEnabled (a.name != juce::String (def));
@@ -193,10 +197,15 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
 
     juce::String st;
     if (proc.getError().isNotEmpty()) st << "ERROR: " << proc.getError() << "   ";
+    if (proc.getBackend() == "essentia" && ! AudioPluginAudioProcessor::backendSupports ("essentia", proc.getModelId()))
+        st << "[Essentia has no " << juce::String (proc.getModelId()) << " model: smsPort used]  ";
     if (proc.isRendering()) st << "[rendering...]  ";
     if (proc.getMidiActivity().isNotEmpty()) st << proc.getMidiActivity() << "   ";
     st << proc.getStatus();
     for (auto& w : proc.currentWarnings()) st << "   | warning: " << w.message;
+    if (auto r = proc.getResult())
+        for (auto& w : r->warnings)
+            if (w.id == "window" || w.id == "minf0") st << "   | " << w.message;
     statusLabel.setText (st, juce::dontSendNotification);
     specView.setMessage (proc.getResult() ? juce::String() : (proc.getError().isNotEmpty() ? proc.getError() : juce::String ("rendering...")));
     mixPanel.syncFromSettings();
@@ -380,6 +389,20 @@ void AudioPluginAudioProcessorEditor::runSnapshots (const juce::File& dir)
         juce::PNGImageFormat png;
         if (fos.openedOk()) png.writeImageToStream (img, fos);
         DBG ("snapshot written: " << out.getFullPathName());
+        if (id == "spr" && AudioPluginAudioProcessor::essentiaAvailable())
+        {
+            proc.setBackend ("essentia");
+            proc.renderNowForSnapshot();
+            syncFromProcessor (false);
+            updateDisplaySettings();
+            syncFromProcessor (false);
+            auto img2 = createComponentSnapshot (getLocalBounds(), true, 1.0f);
+            juce::File out2 = dir.getChildFile ("model_spr_essentia.png");
+            out2.deleteFile();
+            juce::FileOutputStream fos2 (out2);
+            if (fos2.openedOk()) png.writeImageToStream (img2, fos2);
+            proc.setBackend ("smsPort");
+        }
     }
     proc.resetToDefaults(); // leave the saved Standalone state as a fresh start
 }
@@ -500,8 +523,21 @@ struct SelfTest : public juce::Timer
                     check (std::lround (proc.getParams().at ("H")) == std::lround (h), "state restores parameters");
                     check (proc.midiLabelFor ("param:H").startsWith ("CC74"), "state restores MIDI mappings");
                     next();
+                    proc.setModel ("spr");
+                    proc.loadExample ("bendir.wav");
+                    if (AudioPluginAudioProcessor::essentiaAvailable()) proc.setBackend ("essentia");
                 }
                 else if (timeout) { check (false, "MIDI render timed out"); next(); }
+                break;
+            case 7:
+                if (! AudioPluginAudioProcessor::essentiaAvailable()) { next(); break; }
+                if (newResult() && proc.getResult()->modelId == "essentia:spr")
+                {
+                    auto r = proc.getResult();
+                    check (r->components.count (sms::Component::residual) == 1 && r->stats.maxActiveTracks > 0, "Essentia backend renders SPR");
+                    next();
+                }
+                else if (timeout) { check (false, "Essentia render timed out"); next(); }
                 break;
             default:
                 stopTimer();

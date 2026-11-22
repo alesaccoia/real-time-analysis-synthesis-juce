@@ -1,6 +1,9 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <cmath>
+#if RTAS_WITH_ESSENTIA
+ #include "EssentiaModels.h"
+#endif
 
 //==============================================================================
 AudioPluginAudioProcessor::AudioPluginAudioProcessor()
@@ -23,6 +26,12 @@ AudioPluginAudioProcessor::AudioPluginAudioProcessor()
         o.payload = rr;
     };
     scheduler.onDone = [this] (RenderOutcome o) { onRenderDone (std::move (o)); };
+    scheduler.modelFactory = [] (const std::string& id) -> std::unique_ptr<sms::IModel> {
+       #if RTAS_WITH_ESSENTIA
+        if (id.rfind ("essentia:", 0) == 0) return sms::essentia_backend::createModel (id.substr (9));
+       #endif
+        return sms::createModel (id);
+    };
 
     applyAudio (audioloader::fromExample ("bendir.wav")); // SPEC Milestone A: bendir loads automatically
     startTimerHz (60);
@@ -210,10 +219,39 @@ void AudioPluginAudioProcessor::resetParam (const std::string& id)
     if (auto* s = schemaFor (modelId).find (id)) setParam (id, s->def);
 }
 
+bool AudioPluginAudioProcessor::essentiaAvailable()
+{
+   #if RTAS_WITH_ESSENTIA
+    return true;
+   #else
+    return false;
+   #endif
+}
+
+bool AudioPluginAudioProcessor::backendSupports (const std::string& b, const std::string& id)
+{
+    if (b != "essentia") return true;
+   #if RTAS_WITH_ESSENTIA
+    return sms::essentia_backend::supports (id);
+   #else
+    juce::ignoreUnused (id);
+    return false;
+   #endif
+}
+
+void AudioPluginAudioProcessor::setBackend (const std::string& b)
+{
+    if (b == backend || (b == "essentia" && ! essentiaAvailable())) return;
+    backend = b;
+    requestRender (true);
+    sendChangeMessage();
+}
+
 RenderJob AudioPluginAudioProcessor::makeJob() const
 {
     RenderJob j;
-    j.modelId = modelId;
+    // the Essentia backend shares the parameter values of the smsPort model with the same id
+    j.modelId = (backend == "essentia" && backendSupports (backend, modelId)) ? "essentia:" + modelId : modelId;
     j.params = params[modelId];
     j.input = { audio.x, audio.fs, fileId };
     return j;
@@ -272,6 +310,7 @@ void AudioPluginAudioProcessor::resetToDefaults()
     midiMap = {};
     midiActivity.clear();
     modelId = "sine";
+    backend = "smsPort";
     loadExample ("bendir.wav");
 }
 
@@ -384,6 +423,7 @@ void AudioPluginAudioProcessor::getStateInformation (juce::MemoryBlock& destData
 {
     juce::ValueTree st ("RTAnalSynth");
     st.setProperty ("model", juce::String (modelId), nullptr);
+    st.setProperty ("backend", juce::String (backend), nullptr);
     st.setProperty ("example", audioIsExample, nullptr);
     st.setProperty ("file", audioIsExample ? audio.name : audioFile.getFullPathName(), nullptr);
     for (auto& [id, v] : params)
@@ -438,6 +478,8 @@ void AudioPluginAudioProcessor::setStateInformation (const void* data, int sizeI
         }
     }
     midiMap.deserialize (st["midi"].toString().toStdString());
+    backend = st.getProperty ("backend", "smsPort").toString().toStdString();
+    if (backend != "essentia" || ! essentiaAvailable()) backend = "smsPort";
     const std::string id = st["model"].toString().toStdString();
     if (schemaModels.count (id)) modelId = id;
     const auto file = st["file"].toString();

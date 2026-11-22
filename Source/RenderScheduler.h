@@ -42,6 +42,8 @@ public:
     RenderOutcome renderNow (const RenderJob& job);
 
     bool isBusy() const { return busy.load(); }
+    // Creates the model for a job's modelId (worker thread). Default: sms::createModel.
+    std::function<std::unique_ptr<sms::IModel> (const std::string&)> modelFactory;
     int coalesceWindowMs = 120;
 
 private:

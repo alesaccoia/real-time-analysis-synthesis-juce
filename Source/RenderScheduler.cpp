@@ -60,7 +60,7 @@ RenderOutcome RenderScheduler::execute (const RenderJob& job, sms::CancelToken& 
     out.job = job;
     std::lock_guard<std::mutex> l (modelMutex);
     auto& m = models[job.modelId];
-    if (! m) m = sms::createModel (job.modelId);
+    if (! m) m = modelFactory ? modelFactory (job.modelId) : sms::createModel (job.modelId);
     if (! m) { out.error = "model not available: " + job.modelId; return out; }
     try
     {

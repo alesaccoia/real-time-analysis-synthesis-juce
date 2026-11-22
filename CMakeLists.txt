@@ -20,6 +20,14 @@ set_target_properties(essentia PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${ESSENTIA_ROOT}/include;${ESSENTIA_ROOT}/include/essentia")
 target_link_libraries(essentia INTERFACE PkgConfig::EIGEN3 "-framework Accelerate")
 
+option(RTAS_WITH_ESSENTIA "Build the optional Essentia backend (Sine/SPR/SPS)" ON)
+if(RTAS_WITH_ESSENTIA)
+    add_library(smsessentia STATIC backends/essentia/EssentiaModels.cpp)
+    target_include_directories(smsessentia PUBLIC backends/essentia)
+    target_link_libraries(smsessentia PUBLIC smscore essentia)
+    set_target_properties(smsessentia PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 add_executable(smsrender tools/smsrender.cpp)
 target_link_libraries(smsrender PRIVATE smscore)
 target_include_directories(smsrender PRIVATE tools)
@@ -64,6 +72,11 @@ juce_add_binary_data(RTAnalSynthData SOURCES
     resources/sounds/ocean.wav
     resources/sounds/sax-phrase-short.wav)
 set_target_properties(RTAnalSynthData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(RTAS_WITH_ESSENTIA)
+    target_link_libraries(RTAnalSynth PRIVATE smsessentia)
+    target_compile_definitions(RTAnalSynth PRIVATE RTAS_WITH_ESSENTIA=1)
+endif()
 
 target_compile_definitions(RTAnalSynth PUBLIC
     JUCE_WEB_BROWSER=0

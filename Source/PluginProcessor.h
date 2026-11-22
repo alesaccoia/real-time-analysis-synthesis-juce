@@ -61,6 +61,12 @@ public:
     std::vector<sms::ParamWarning> currentWarnings() const;
     std::string defaultSoundFor (const std::string& id);
 
+    // Analysis backend: "smsPort" (reference) or "essentia" (Sine/SPR/SPS only)
+    static bool essentiaAvailable();
+    static bool backendSupports (const std::string& backend, const std::string& modelId);
+    void setBackend (const std::string& b);
+    const std::string& getBackend() const { return backend; }
+
     void setDisplaySettings (const DisplaySettings& s);
     DisplaySettings getDisplaySettings() const;
 
@@ -112,6 +118,7 @@ private:
     uint64_t fileId = 0;
 
     std::string modelId = "sine";
+    std::string backend = "smsPort";
     mutable std::map<std::string, sms::ParamValues> params;
     std::map<std::string, sms::ParamValues> committed; // last committed (rendered) values
     std::map<std::string, std::unique_ptr<sms::IModel>> schemaModels; // schema access on the message thread

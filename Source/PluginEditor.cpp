@@ -36,6 +36,9 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
     exampleButton.setTooltip ("Load the sms-tools default sound of this model");
     exampleButton.onClick = [this] { proc.loadExample (proc.defaultSoundFor (proc.getModelId())); };
     addAndMakeVisible (exampleButton);
+    midiButton.setTooltip ("MIDI Learn: MiniLab knob/fader profile, clear mappings. Right-click any control to learn it.");
+    midiButton.onClick = [this] { showMidiMenu(); };
+    addAndMakeVisible (midiButton);
     backendBox.addItem ("smsPort", 1);
     backendBox.addItem ("Essentia (later)", 2);
     backendBox.setItemEnabled (2, false);
@@ -154,6 +157,10 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
         resized();
     }
     else paramPanel.refresh();
+    {
+        const auto& lt = proc.getMidiMap().learningTarget();
+        paramPanel.setLearnHighlight (lt.rfind ("param:", 0) == 0 ? lt.substr (6) : std::string());
+    }
 
     // new result -> swap image (with sweep), waveforms, background list
     if (auto* rr = proc.getReady(); rr && proc.getResultSerial() != shownSerial && rr->result)
@@ -187,6 +194,7 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
     juce::String st;
     if (proc.getError().isNotEmpty()) st << "ERROR: " << proc.getError() << "   ";
     if (proc.isRendering()) st << "[rendering...]  ";
+    if (proc.getMidiActivity().isNotEmpty()) st << proc.getMidiActivity() << "   ";
     st << proc.getStatus();
     for (auto& w : proc.currentWarnings()) st << "   | warning: " << w.message;
     statusLabel.setText (st, juce::dontSendNotification);
@@ -228,9 +236,63 @@ void AudioPluginAudioProcessorEditor::timerCallback()
     if (resizeRebuildCountdown > 0 && --resizeRebuildCountdown == 0) updateDisplaySettings();
 }
 
+// Right-click on a control: MIDI Learn menu (absolute / relative encoder modes)
 void AudioPluginAudioProcessorEditor::showLearnMenu (const std::string& id, juce::Component& src)
 {
-    juce::ignoreUnused (id, src); // MIDI Learn: Phase 5
+    const std::string target = id.rfind ("mix.", 0) == 0 ? id : "param:" + id;
+    juce::PopupMenu m;
+    const auto cur = proc.midiLabelFor (target);
+    m.addSectionHeader ("MIDI Learn" + (cur.isNotEmpty() ? "  (mapped: " + cur + ")" : juce::String()));
+    m.addItem (1, "Learn (absolute)");
+    m.addItem (2, "Learn (relative encoder 64 +/- n)");
+    m.addItem (3, "Learn (relative encoder, two's complement)");
+    m.addItem (4, "Forget mapping", cur.isNotEmpty());
+    if (proc.getMidiMap().isLearning()) m.addItem (5, "Cancel learn");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&src), [this, target] (int r) {
+        if (r >= 1 && r <= 3) proc.startMidiLearn (target, (sms::CcMode) (r - 1));
+        else if (r == 4) proc.clearMidiMapping (target);
+        else if (r == 5) proc.cancelMidiLearn();
+    });
+}
+
+// MiniLab profile: knobs 1-8 -> the 8 most important parameters of the active model, faders -> mix.
+// CC numbers come from Learn, never assumed.
+void AudioPluginAudioProcessorEditor::showMidiMenu()
+{
+    juce::PopupMenu knobs, faders, m;
+    const auto imp = sms::importantParams (proc.getModelId());
+    for (int k = 1; k <= 8; ++k)
+    {
+        const std::string target = "slot:" + std::to_string (k);
+        juce::String name = "Knob " + juce::String (k);
+        if (k <= (int) imp.size()) name << "  -> " << imp[(size_t) k - 1];
+        const auto cur = proc.midiLabelFor (target);
+        if (cur.isNotEmpty()) name << "  [" << cur << "]";
+        knobs.addItem (100 + k, name);
+    }
+    const char* fnames[] = { "Sines gain", "Residual gain", "Stochastic gain", "Dry/Wet" };
+    const char* ftargets[] = { "mix.gain0", "mix.gain1", "mix.gain2", "mix.dryWet" };
+    for (int f = 0; f < 4; ++f)
+    {
+        juce::String name = "Fader " + juce::String (f + 1) + "  -> " + fnames[f];
+        const auto cur = proc.midiLabelFor (ftargets[f]);
+        if (cur.isNotEmpty()) name << "  [" << cur << "]";
+        faders.addItem (200 + f, name);
+    }
+    m.addSectionHeader ("MiniLab profile (learn each control once)");
+    m.addSubMenu ("Learn knob slot (relative 64 +/- n)", knobs);
+    m.addSubMenu ("Learn fader (absolute)", faders);
+    m.addSeparator();
+    if (proc.getMidiMap().isLearning()) m.addItem (2, "Cancel learn");
+    m.addItem (3, "Clear all mappings (" + juce::String ((int) proc.getMidiMap().mappings.size()) + ")", ! proc.getMidiMap().mappings.empty());
+    m.addItem (4, "Tip: Standalone -> Options -> Audio/MIDI Settings selects the MIDI input", false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton), [this] (int r) {
+        static const char* ft[] = { "mix.gain0", "mix.gain1", "mix.gain2", "mix.dryWet" };
+        if (r > 100 && r <= 108) proc.startMidiLearn ("slot:" + std::to_string (r - 100), sms::CcMode::Relative64);
+        else if (r >= 200 && r < 204) proc.startMidiLearn (ft[r - 200], sms::CcMode::Absolute);
+        else if (r == 2) proc.cancelMidiLearn();
+        else if (r == 3) proc.clearAllMidiMappings();
+    });
 }
 
 //==============================================================================
@@ -245,6 +307,8 @@ void AudioPluginAudioProcessorEditor::layoutTopBar (juce::Rectangle<int> b)
     for (auto* t : modelTabs) t->setBounds (row1.removeFromLeft (86).reduced (1, 0));
     row1.removeFromLeft (10);
     backendBox.setBounds (row1.removeFromRight (150));
+    row1.removeFromRight (6);
+    midiButton.setBounds (row1.removeFromRight (70));
     auto row2 = b.removeFromTop (32).reduced (6, 4);
     exampleButton.setBounds (row2.removeFromRight (230));
     row2.removeFromRight (6);
@@ -317,8 +381,7 @@ void AudioPluginAudioProcessorEditor::runSnapshots (const juce::File& dir)
         if (fos.openedOk()) png.writeImageToStream (img, fos);
         DBG ("snapshot written: " << out.getFullPathName());
     }
-    proc.setModel ("sine");
-    proc.loadExample ("bendir.wav");
+    proc.resetToDefaults(); // leave the saved Standalone state as a fresh start
 }
 
 //==============================================================================
@@ -331,7 +394,7 @@ struct SelfTest : public juce::Timer
     juce::StringArray lines;
     int step = 0, ticks = 0, failures = 0;
     uint64_t serialAtStep = 0;
-    double posAtStart = 0;
+    double posAtStart = 0, hBefore = 0;
 
     SelfTest (AudioPluginAudioProcessorEditor& e, AudioPluginAudioProcessor& p, juce::File l) : ed (e), proc (p), log (std::move (l)) { startTimer (50); }
 
@@ -414,12 +477,36 @@ struct SelfTest : public juce::Timer
                     check (proc.getAudio().name == "piano.wav", "piano.wav loaded");
                     check (proc.getError().isEmpty(), "no error");
                     next();
+                    // MIDI Learn: relative encoder on H, then two increments
+                    proc.startMidiLearn ("param:H", sms::CcMode::Relative64);
+                    proc.handleMidiCc (1, 74, 65); // learn
+                    hBefore = proc.getParams().at ("H");
+                    proc.handleMidiCc (1, 74, 65);
+                    proc.handleMidiCc (1, 74, 65);
                 }
                 else if (timeout) { check (false, "STFT render timed out"); next(); }
+                break;
+            case 6:
+                if (newResult())
+                {
+                    const double h = proc.getParams().at ("H");
+                    check (h > hBefore && std::lround (proc.getResult()->params.at ("H")) == std::lround (h), "MIDI CC (relative) moves H and re-renders");
+                    // state save / restore keeps parameters and MIDI mappings
+                    juce::MemoryBlock mb;
+                    proc.getStateInformation (mb);
+                    proc.setParam ("H", 100);
+                    proc.clearAllMidiMappings();
+                    proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                    check (std::lround (proc.getParams().at ("H")) == std::lround (h), "state restores parameters");
+                    check (proc.midiLabelFor ("param:H").startsWith ("CC74"), "state restores MIDI mappings");
+                    next();
+                }
+                else if (timeout) { check (false, "MIDI render timed out"); next(); }
                 break;
             default:
                 stopTimer();
                 lines.add (failures == 0 ? "SELFTEST OK" : "SELFTEST FAILED");
+                proc.resetToDefaults(); // leave the saved Standalone state as a fresh start
                 log.replaceWithText (lines.joinIntoString ("\n") + "\n");
                 if (auto* app = juce::JUCEApplicationBase::getInstance()) app->setApplicationReturnValue (failures == 0 ? 0 : 1);
                 juce::JUCEApplicationBase::quit();

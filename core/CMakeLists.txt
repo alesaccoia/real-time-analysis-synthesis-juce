@@ -10,6 +10,7 @@ add_library(smscore STATIC
     sms/HarmonicModel.cpp
     sms/StochasticModel.cpp
     params/ParamSpec.cpp
+    params/MidiMap.cpp
     models/ModelCommon.cpp
     models/StftModelImpl.cpp
     models/SinusoidalModels.cpp

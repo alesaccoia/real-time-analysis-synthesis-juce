@@ -13,7 +13,8 @@ add_executable(smscore_tests
     unit/test_sine_spr.cpp
     unit/test_params.cpp
     unit/test_models.cpp
-    unit/test_harmonic_stochastic.cpp)
+    unit/test_harmonic_stochastic.cpp
+    unit/test_midi.cpp)
 target_link_libraries(smscore_tests PRIVATE smscore Catch2::Catch2WithMain)
 target_include_directories(smscore_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(smscore_tests PRIVATE GOLDEN_DIR="${GOLDEN_DIR}")

@@ -17,7 +17,7 @@ public:
     int preferredHeight() const;
     // right-click on a control (MIDI Learn menu); set by the editor
     std::function<void (const std::string& paramId, juce::Component& source)> onContextMenu;
-    void setLearnHighlight (const std::string& id) { learnId = id; refresh(); }
+    void setLearnHighlight (const std::string& id) { if (id != learnId) { learnId = id; refresh(); } }
 
 private:
     struct Row;

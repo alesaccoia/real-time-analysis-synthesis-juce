@@ -25,7 +25,7 @@ AudioPluginAudioProcessor::AudioPluginAudioProcessor()
     scheduler.onDone = [this] (RenderOutcome o) { onRenderDone (std::move (o)); };
 
     applyAudio (audioloader::fromExample ("bendir.wav")); // SPEC Milestone A: bendir loads automatically
-    startTimerHz (30);
+    startTimerHz (60);
 }
 
 AudioPluginAudioProcessor::~AudioPluginAudioProcessor()
@@ -65,8 +65,18 @@ bool AudioPluginAudioProcessor::isBusesLayoutSupported (const BusesLayout& layou
 void AudioPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    juce::ignoreUnused (midi);
-    // no allocation, locks, logging or I/O here
+    // no allocation, locks, logging or I/O here: CCs go to a lock-free FIFO for the message thread
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (! m.isController()) continue;
+        int s1, n1, s2, n2;
+        midiFifo.prepareToWrite (1, s1, n1, s2, n2);
+        const uint32_t packed = (uint32_t) (m.getChannel() << 16) | (uint32_t) (m.getControllerNumber() << 8) | (uint32_t) m.getControllerValue();
+        if (n1 > 0) midiBuf[(size_t) s1] = packed;
+        else if (n2 > 0) midiBuf[(size_t) s2] = packed;
+        midiFifo.finishedWrite (n1 + n2);
+    }
     player.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples(), mix);
 }
 
@@ -78,6 +88,14 @@ juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor() { return n
 void AudioPluginAudioProcessor::timerCallback()
 {
     player.collectGarbage();
+    {
+        int s1, n1, s2, n2;
+        midiFifo.prepareToRead (midiFifo.getNumReady(), s1, n1, s2, n2);
+        auto use = [this] (uint32_t p) { handleMidiCc ((int) (p >> 16), (int) ((p >> 8) & 0x7f), (int) (p & 0x7f)); };
+        for (int i = 0; i < n1; ++i) use (midiBuf[(size_t) (s1 + i)]);
+        for (int i = 0; i < n2; ++i) use (midiBuf[(size_t) (s2 + i)]);
+        midiFifo.finishedRead (n1 + n2);
+    }
     // device rate changed since the buffers were built -> rebuild them (no re-render)
     const double fs = deviceFs.load();
     if (lastResult && audio.x && publishedFs > 0 && std::abs (fs - publishedFs) > 0.5)
@@ -244,6 +262,19 @@ void AudioPluginAudioProcessor::onRenderDone (RenderOutcome o)
     sendChangeMessage();
 }
 
+void AudioPluginAudioProcessor::resetToDefaults()
+{
+    for (auto& [id, m] : schemaModels) params[id] = m->schema().defaults();
+    for (int c = 0; c < 3; ++c) { mix.gain[(size_t) c] = 1.0f; mix.mute[(size_t) c] = false; mix.solo[(size_t) c] = false; }
+    mix.dryWet = 1.0f;
+    mix.bypass = false;
+    mix.difference = false;
+    midiMap = {};
+    midiActivity.clear();
+    modelId = "sine";
+    loadExample ("bendir.wav");
+}
+
 bool AudioPluginAudioProcessor::renderNowForSnapshot()
 {
     if (! audio.x) return false;
@@ -274,6 +305,81 @@ juce::Image AudioPluginAudioProcessor::rebuildImage (const DisplaySettings& s) c
 }
 
 //==============================================================================
+void AudioPluginAudioProcessor::startMidiLearn (const std::string& target, sms::CcMode mode)
+{
+    midiMap.startLearn (target, mode);
+    midiActivity = "MIDI Learn: move a controller for " + juce::String (target) + " (" + sms::ccModeName (mode) + ")";
+    sendChangeMessage();
+}
+
+void AudioPluginAudioProcessor::cancelMidiLearn()
+{
+    midiMap.cancelLearn();
+    midiActivity.clear();
+    sendChangeMessage();
+}
+
+void AudioPluginAudioProcessor::clearMidiMapping (const std::string& target)
+{
+    midiMap.removeTarget (target);
+    sendChangeMessage();
+}
+
+void AudioPluginAudioProcessor::clearAllMidiMappings()
+{
+    midiMap.mappings.clear();
+    sendChangeMessage();
+}
+
+juce::String AudioPluginAudioProcessor::midiLabelFor (const std::string& target) const
+{
+    if (auto* m = midiMap.forTarget (target)) return "CC" + juce::String (m->cc) + (m->mode != sms::CcMode::Absolute ? " rel" : "");
+    return {};
+}
+
+void AudioPluginAudioProcessor::handleMidiCc (int channel, int cc, int value)
+{
+    if (midiMap.handleLearn (channel, cc))
+    {
+        midiActivity = "MIDI: CC" + juce::String (cc) + " (ch " + juce::String (channel) + ") learned";
+        sendChangeMessage();
+        return;
+    }
+    for (auto& m : midiMap.find (channel, cc))
+    {
+        std::string paramId;
+        if (m.target.rfind ("param:", 0) == 0) paramId = m.target.substr (6);
+        else if (m.target.rfind ("slot:", 0) == 0)
+        {
+            const auto imp = sms::importantParams (modelId);
+            const int k = std::atoi (m.target.c_str() + 5) - 1;
+            if (k >= 0 && k < (int) imp.size()) paramId = imp[(size_t) k];
+        }
+        if (! paramId.empty())
+        {
+            auto& schema = schemaFor (modelId);
+            auto* spec = schema.find (paramId);
+            if (spec == nullptr) continue; // parameter not in the active model
+            auto& v = params[modelId];
+            const auto r = sms::ConstraintSolver::dynamicRange (schema, v, *spec, constraintContext());
+            setParam (paramId, sms::MidiMap::applyCc (*spec, r, v[paramId], value, m.mode)); // same scheduler path
+            midiActivity = "MIDI CC" + juce::String (cc) + " -> " + juce::String (spec->label);
+            continue;
+        }
+        // mix targets act on the audio thread immediately
+        auto mixValue = [&] (float current, float lo, float hi) {
+            if (m.mode == sms::CcMode::Absolute) return lo + (hi - lo) * (float) value / 127.0f;
+            return juce::jlimit (lo, hi, current + (hi - lo) / 100.0f * (float) sms::MidiMap::relativeDelta (value, m.mode));
+        };
+        for (int c = 0; c < 3; ++c)
+            if (m.target == "mix.gain" + std::to_string (c)) mix.gain[(size_t) c] = mixValue (mix.gain[(size_t) c].load(), 0.0f, 2.0f);
+        if (m.target == "mix.dryWet") mix.dryWet = mixValue (mix.dryWet.load(), 0.0f, 1.0f);
+        midiActivity = "MIDI CC" + juce::String (cc) + " -> " + juce::String (m.target);
+        sendChangeMessage();
+    }
+}
+
+//==============================================================================
 void AudioPluginAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::ValueTree st ("RTAnalSynth");
@@ -297,6 +403,7 @@ void AudioPluginAudioProcessor::getStateInformation (juce::MemoryBlock& destData
     mx.setProperty ("dryWet", mix.dryWet.load(), nullptr);
     mx.setProperty ("bypass", mix.bypass.load(), nullptr);
     st.appendChild (mx, nullptr);
+    st.setProperty ("midi", juce::String (midiMap.serialize()), nullptr);
     if (auto xml = st.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -330,6 +437,7 @@ void AudioPluginAudioProcessor::setStateInformation (const void* data, int sizeI
             mix.bypass = (bool) m.getProperty ("bypass", false);
         }
     }
+    midiMap.deserialize (st["midi"].toString().toStdString());
     const std::string id = st["model"].toString().toStdString();
     if (schemaModels.count (id)) modelId = id;
     const auto file = st["file"].toString();

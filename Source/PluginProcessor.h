@@ -5,6 +5,7 @@
 #include "Player.h"
 #include "RenderScheduler.h"
 #include "ui/SpectrogramImage.h"
+#include "params/MidiMap.h"
 #include <map>
 
 // What the editor needs for one committed result (built on the render worker).
@@ -71,9 +72,22 @@ public:
     juce::String getError() const { return lastError; }
     bool isRendering() const { return scheduler.isBusy() || waitingForResult; }
 
+    // MIDI Learn (SPEC section 11)
+    void startMidiLearn (const std::string& target, sms::CcMode mode);
+    void cancelMidiLearn();
+    void clearMidiMapping (const std::string& target);
+    void clearAllMidiMappings();
+    const sms::MidiMap& getMidiMap() const { return midiMap; }
+    juce::String midiLabelFor (const std::string& target) const; // "CC74" or ""
+    juce::String getMidiActivity() const { return midiActivity; }
+    // Called on the message thread for every CC (also used by tests)
+    void handleMidiCc (int channel, int cc, int value);
+
     Player& getPlayer() { return player; }
     MixSettings& getMix() { return mix; }
 
+    // Back to the startup state (Sine + bendir.wav, default parameters/mix, no MIDI mappings)
+    void resetToDefaults();
     // Synchronous render of the current state (snapshots / tests)
     bool renderNowForSnapshot();
 
@@ -107,6 +121,11 @@ private:
     uint64_t resultSerial = 0, jobSeq = 0;
     bool waitingForResult = false;
     juce::String status, lastError;
+
+    sms::MidiMap midiMap;
+    juce::String midiActivity;
+    juce::AbstractFifo midiFifo { 1024 };
+    std::array<uint32_t, 1024> midiBuf {};
 
     mutable std::mutex displayMutex;
     DisplaySettings display;

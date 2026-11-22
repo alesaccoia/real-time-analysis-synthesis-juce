@@ -104,7 +104,9 @@ void ParamPanel::refresh()
         const bool learning = r->spec.id == learnId;
         r->label.setColour (juce::Label::textColourId, learning ? juce::Colours::orange
                                                                 : warn.isNotEmpty() ? juce::Colours::yellow : juce::Colours::white.withAlpha (0.85f));
-        r->label.setTooltip (warn.isNotEmpty() ? warn : juce::String());
+        r->label.setTooltip (warn.isNotEmpty() ? warn : juce::String ("Right-click the control for MIDI Learn"));
+        const auto cc = proc.midiLabelFor ("param:" + r->spec.id);
+        r->label.setText (juce::String (r->spec.label) + (cc.isNotEmpty() ? "   [" + cc + "]" : juce::String()), juce::dontSendNotification);
         if (r->combo) r->combo->setSelectedId ((int) v + 1, juce::dontSendNotification);
         if (r->slider)
         {

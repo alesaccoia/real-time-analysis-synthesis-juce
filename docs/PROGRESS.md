@@ -10,11 +10,13 @@
 
 - **Phase 4** — sweep with soft edge (restarts on newer results, on/off toggle), per-model plot range, "input - output" difference listening, RT test target (`rt_tests`: allocation guard on Player::render, click-free swaps, mix/solo/mute/A-B/dry-wet checks).
 
+- **Phase 5** — MIDI Learn: right-click any parameter or mix fader → learn (absolute, relative 64±n, relative two's complement), forget; "MIDI" menu with the MiniLab profile (knob slots 1–8 → the 8 most important parameters of the active model, faders → Sines/Residual/Stochastic gain + Dry/Wet; CCs learned, never assumed). CCs travel from processBlock through a lock-free FIFO to the message thread and go through the same scheduler path. Mappings + parameters + mix saved/restored with the plugin state. Unit tests (`[midi]`) + self-test steps.
+
 ## Tests
 `cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests, rt_tests — all pass.
 
 ## Next step
-Phase 5: MIDI Learn (absolute + relative CC), mapping saved in plugin state, MiniLab default profile.
+Phase 6: performance — benchmark tool, stage-cache check, optimise display-only spectra, PERFORMANCE.md.
 
 ## How to build
 ```

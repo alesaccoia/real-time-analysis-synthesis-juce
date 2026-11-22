@@ -32,13 +32,14 @@ private:
     void timerCallback() override;
     void updateDisplaySettings();
     void showLearnMenu (const std::string& id, juce::Component& src);
+    void showMidiMenu();
     void layoutTopBar (juce::Rectangle<int> b);
 
     AudioPluginAudioProcessor& proc;
     juce::TooltipWindow tooltips { this, 500 };
     juce::OwnedArray<juce::TextButton> modelTabs;
     juce::Label fileLabel;
-    juce::TextButton browseButton { "Browse..." }, exampleButton { "Load example" };
+    juce::TextButton browseButton { "Browse..." }, exampleButton { "Load example" }, midiButton { "MIDI" };
     juce::ComboBox backendBox;
     juce::ComboBox bgBox, maxFreqBox, cmapBox;
     juce::Slider dbMin { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

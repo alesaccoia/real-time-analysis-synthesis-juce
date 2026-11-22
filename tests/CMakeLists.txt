@@ -34,3 +34,11 @@ set_tests_properties(gen_golden PROPERTIES FIXTURES_SETUP golden)
 
 add_test(NAME smscore_tests COMMAND smscore_tests)
 set_tests_properties(smscore_tests PROPERTIES FIXTURES_REQUIRED golden)
+
+# Real-time safety / mix tests for the JUCE-side Player (allocation guard)
+juce_add_console_app(rt_tests PRODUCT_NAME "rt_tests")
+target_sources(rt_tests PRIVATE rt/rt_tests.cpp ${CMAKE_SOURCE_DIR}/Source/Player.cpp)
+target_include_directories(rt_tests PRIVATE ${CMAKE_SOURCE_DIR}/Source)
+target_compile_definitions(rt_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(rt_tests PRIVATE smscore juce::juce_audio_basics juce::juce_recommended_config_flags)
+add_test(NAME rt_tests COMMAND rt_tests)

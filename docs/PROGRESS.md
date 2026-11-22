@@ -8,11 +8,13 @@
 
 - **Phase 3** — Harmonic (TWM_C port, f0Twm, f0Detection, harmonicDetection, harmonicModelAnal), Stochastic (scipy resample + not-a-knot spline = splrep/splev, mel grids, analysis/synthesis), SPS, HPR, HPS. All 8 tabs active. Golden tests for every model (f0 ≥ 99 % equal, tracks identical, SNR > 60 dB, env RMS < 0.5 dB). `docs/deviations.md`.
 
+- **Phase 4** — sweep with soft edge (restarts on newer results, on/off toggle), per-model plot range, "input - output" difference listening, RT test target (`rt_tests`: allocation guard on Player::render, click-free swaps, mix/solo/mute/A-B/dry-wet checks).
+
 ## Tests
-`cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests — all pass.
+`cd build-dev && ctest -C Debug` → standalone_smoke, standalone_selftest (async end-to-end), ui_snapshot, gen_golden, smscore_tests, rt_tests — all pass.
 
 ## Next step
-Phase 4: full UI/listening behaviour — sweep polish, residual (input − sines) view, mix tests, RT allocation guard test.
+Phase 5: MIDI Learn (absolute + relative CC), mapping saved in plugin state, MiniLab default profile.
 
 ## How to build
 ```

@@ -49,6 +49,11 @@ MixPanel::MixPanel (Player& p, MixSettings& m) : player (p), mix (m)
         abButton.setButtonText (abButton.getToggleState() ? "A/B: original" : "A/B: resynthesis");
     };
     addAndMakeVisible (abButton);
+    diffButton.setClickingTogglesState (true);
+    diffButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::darkorange.darker());
+    diffButton.setTooltip ("Listen to input - resynthesis: what the model misses");
+    diffButton.onClick = [this] { mix.difference = diffButton.getToggleState(); };
+    addAndMakeVisible (diffButton);
     playButton.onClick = [this] {
         player.setPlaying (! player.isPlaying());
         playButton.setButtonText (player.isPlaying() ? "Stop" : "Play");
@@ -99,6 +104,7 @@ void MixPanel::syncFromSettings()
     }
     dryWet.setValue (mix.dryWet.load(), juce::dontSendNotification);
     abButton.setToggleState (mix.bypass.load(), juce::dontSendNotification);
+    diffButton.setToggleState (mix.difference.load(), juce::dontSendNotification);
     abButton.setButtonText (mix.bypass.load() ? "A/B: original" : "A/B: resynthesis");
     playButton.setButtonText (player.isPlaying() ? "Stop" : "Play");
 }
@@ -117,6 +123,8 @@ void MixPanel::resized()
     playButton.setBounds (left.removeFromTop (34).reduced (2));
     abButton.setBounds (left.removeFromTop (34).reduced (2));
     b.removeFromLeft (10);
+    auto diffCol = b.removeFromRight (120);
+    diffButton.setBounds (diffCol.withSizeKeepingCentre (116, 30));
     auto dw = b.removeFromRight (260);
     dryWetLabel.setBounds (dw.removeFromTop (20));
     dryWet.setBounds (dw.removeFromTop (26));

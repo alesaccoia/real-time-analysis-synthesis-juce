@@ -34,6 +34,7 @@ struct MixSettings
     std::array<std::atomic<bool>, 3> solo { { false, false, false } };
     std::atomic<float> dryWet { 1.0f };   // 0 = original, 1 = resynthesis
     std::atomic<bool> bypass { false };   // A/B: true = original only
+    std::atomic<bool> difference { false }; // listen to input - resynthesis ("what the model misses")
     std::atomic<float> outputGain { 1.0f };
 };
 

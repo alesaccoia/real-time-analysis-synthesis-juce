@@ -56,6 +56,18 @@ void SpectrogramView::paint (juce::Graphics& g)
             };
             drawSpan (a0, juce::jmin (1.0, a1));
             if (a1 > 1.0) drawSpan (0.0, a1 - 1.0);
+            // soft edge ahead of the line: the new image fades in over ~24 px
+            const double edge = 24.0 / juce::jmax (1, area.getWidth());
+            for (int k = 0; k < 4; ++k)
+            {
+                const double e0 = std::fmod (a1 + k * edge / 4, 1.0), e1 = e0 + edge / 4;
+                juce::Graphics::ScopedSaveState ss (g);
+                const int x0 = area.getX() + (int) std::floor (e0 * area.getWidth());
+                const int x1 = area.getX() + (int) std::ceil (juce::jmin (1.0, e1) * area.getWidth());
+                g.reduceClipRegion (juce::Rectangle<int> (x0, area.getY(), juce::jmax (0, x1 - x0), area.getHeight()));
+                g.setOpacity (0.6f - 0.15f * (float) k);
+                g.drawImage (current, area.toFloat());
+            }
             const double sf = std::fmod (a1, 1.0);
             const float sx = (float) (area.getX() + sf * area.getWidth());
             g.setColour (juce::Colour (0xffff4fd8)); // distinct sweep colour

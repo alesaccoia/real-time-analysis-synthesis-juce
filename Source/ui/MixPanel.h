@@ -28,6 +28,7 @@ private:
     juce::Slider dryWet { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label dryWetLabel { {}, "Dry/Wet" };
     juce::TextButton abButton { "A/B: resynthesis" };
+    juce::TextButton diffButton { "input - output" };
     juce::Label stftNote { {}, "STFT: single output" };
     float meterValue = 0.0f;
     std::vector<int> visible;

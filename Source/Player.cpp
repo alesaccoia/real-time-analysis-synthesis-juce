@@ -149,8 +149,16 @@ void Player::render (float* const* out, int numCh, int numSamples, const MixSett
     }
     const float dw = juce::jlimit (0.0f, 1.0f, mix.dryWet.load());
     const bool bypass = mix.bypass.load();
-    drySm.setTargetValue (bypass ? 1.0f : std::cos (dw * juce::MathConstants<float>::halfPi));
-    wetSm.setTargetValue (bypass ? 0.0f : std::sin (dw * juce::MathConstants<float>::halfPi));
+    if (mix.difference.load() && ! bypass)
+    {
+        drySm.setTargetValue (1.0f); // input - resynthesis
+        wetSm.setTargetValue (-1.0f);
+    }
+    else
+    {
+        drySm.setTargetValue (bypass ? 1.0f : std::cos (dw * juce::MathConstants<float>::halfPi));
+        wetSm.setTargetValue (bypass ? 0.0f : std::sin (dw * juce::MathConstants<float>::halfPi));
+    }
     outSm.setTargetValue (mix.outputGain.load());
 
     float peak = 0.0f;

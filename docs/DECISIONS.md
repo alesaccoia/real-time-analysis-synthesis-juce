@@ -23,3 +23,6 @@ Format: date — decision — alternative — reason.
 - 2026-11-22 — Stochastic tab "Approximation scale" and "Amplitude normalization" are choice parameters ("0: linear"/"1: mel", "0: no"/"1: yes") — integer entry — only 0/1 are valid in sms-tools.
 - 2026-11-22 — Golden comparison for stochastic synthesis is sample based (SNR > 60 dB) by replaying numpy's random numbers — envelope-based only — stricter and deterministic; envelope RMS < 0.5 dB is checked too.
 - 2026-11-22 — Harmonic models: hard ranges nH ∈ [1,500], minf0 ∈ [0,20000], maxf0 ∈ [1, fs/2), f0et ∈ [0,100], harmDevSlope ∈ [0,0.1].
+- 2026-11-22 — Result swap crossfade is equal-power (SPEC) — equal-gain — kept as specified; for nearly identical results it gives a +3 dB bump over 30 ms (measured in rt_tests: slope ×1.41, no click). Revisit if audible.
+- 2026-11-22 — Loop seam is not faded — short fade at the loop point — the file's own start/end is played as is (sms-tools sounds start/end near silence); only result swaps are crossfaded.
+- 2026-11-22 — "Residual = input − sines" view implemented as a listening mode ("input - output" button, plays dry − wet) — an extra spectrogram — cheap, works for every model, including Sine/Harmonic that have no residual.

@@ -6,6 +6,9 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
 add_subdirectory(libs/JUCE)
 
+enable_testing()
+add_subdirectory(core)
+
 # --- Essentia (static, lightweight build: libs/essentia/install) ---
 set(ESSENTIA_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/libs/essentia/install)
 find_package(PkgConfig REQUIRED)
@@ -16,6 +19,9 @@ set_target_properties(essentia PROPERTIES
     IMPORTED_LOCATION ${ESSENTIA_ROOT}/lib/libessentia.a
     INTERFACE_INCLUDE_DIRECTORIES "${ESSENTIA_ROOT}/include;${ESSENTIA_ROOT}/include/essentia")
 target_link_libraries(essentia INTERFACE PkgConfig::EIGEN3 "-framework Accelerate")
+
+add_executable(essentia_audit tools/essentia_audit.cpp)
+target_link_libraries(essentia_audit PRIVATE essentia)
 
 juce_add_plugin(RTAnalSynth
     COMPANY_NAME "DSPforSMC"
@@ -44,3 +50,5 @@ target_link_libraries(RTAnalSynth
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+
+add_subdirectory(tests)

@@ -1,8 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-#include <essentia/essentia.h>
-#include <essentia/algorithmfactory.h>
 
 //==============================================================================
 AudioPluginAudioProcessor::AudioPluginAudioProcessor()
@@ -15,13 +13,6 @@ AudioPluginAudioProcessor::AudioPluginAudioProcessor()
                      #endif
                        )
 {
-    // Essentia smoke test: init + create an algorithm (verifies linking)
-    if (! essentia::isInitialized())
-        essentia::init();
-
-    std::unique_ptr<essentia::standard::Algorithm> spectrum (
-        essentia::standard::AlgorithmFactory::create ("Spectrum", "size", 1024));
-    DBG ("Essentia " << essentia::version << " OK, created: " << spectrum->name());
 }
 
 AudioPluginAudioProcessor::~AudioPluginAudioProcessor()

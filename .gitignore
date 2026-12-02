@@ -6,3 +6,6 @@ third_party/
 .DS_Store
 *.pyc
 __pycache__/
+cmake-build-*/
+.idea/
+.vscode/

@@ -63,7 +63,8 @@ target_sources(RTAnalSynth PRIVATE
     Source/ui/SpectrogramImage.cpp
     Source/ui/SpectrogramView.cpp
     Source/ui/ParamPanel.cpp
-    Source/ui/MixPanel.cpp)
+    Source/ui/MixPanel.cpp
+    Source/ui/CaptureWindow.cpp)
 
 juce_add_binary_data(RTAnalSynthData SOURCES
     resources/sounds/bendir.wav

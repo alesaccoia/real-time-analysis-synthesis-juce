@@ -187,3 +187,44 @@ void Player::render (float* const* out, int numCh, int numSamples, const MixSett
     positionSec.store (pos / current->deviceFs);
     meter.store (std::max (peak, meter.load() * 0.9f));
 }
+
+std::vector<float> renderMixOffline (const PlaybackData& d, const MixSettings& mix)
+{
+    // same gain logic as Player::render, without smoothing (values are static here)
+    bool anySolo = false;
+    for (int c = 0; c < 3; ++c) anySolo = anySolo || mix.solo[(size_t) c].load();
+    float g[3];
+    for (int c = 0; c < 3; ++c)
+    {
+        g[c] = mix.gain[(size_t) c].load();
+        if (mix.mute[(size_t) c].load() || (anySolo && ! mix.solo[(size_t) c].load())) g[c] = 0.0f;
+    }
+    const float dw = juce::jlimit (0.0f, 1.0f, mix.dryWet.load());
+    const bool bypass = mix.bypass.load();
+    float dryG, wetG;
+    if (mix.difference.load() && ! bypass) { dryG = 1.0f; wetG = -1.0f; }
+    else
+    {
+        dryG = bypass ? 1.0f : std::cos (dw * juce::MathConstants<float>::halfPi);
+        wetG = bypass ? 0.0f : std::sin (dw * juce::MathConstants<float>::halfPi);
+    }
+    const float og = mix.outputGain.load();
+
+    std::vector<float> out ((size_t) std::max (0, d.length), 0.0f);
+    bool anyComp = false;
+    for (int c = 0; c < 3; ++c) anyComp = anyComp || ! d.comps[(size_t) c].empty();
+    const auto& single = d.comps[(size_t) MixSlot::output];
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        float wet = 0.0f;
+        if (anyComp)
+        {
+            for (int c = 0; c < 3; ++c)
+                if (! d.comps[(size_t) c].empty()) wet += g[c] * d.comps[(size_t) c][i];
+        }
+        else if (! single.empty()) wet = single[i]; // STFT: single output
+        const float dry = i < d.dry.size() ? d.dry[i] : 0.0f;
+        out[i] = og * (dryG * dry + wetG * wet);
+    }
+    return out;
+}

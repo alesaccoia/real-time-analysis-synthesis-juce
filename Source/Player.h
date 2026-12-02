@@ -38,6 +38,10 @@ struct MixSettings
     std::atomic<float> outputGain { 1.0f };
 };
 
+// Capture: what the loop would output right now (current mix, gains, dry/wet, bypass,
+// difference), rendered once into a mono buffer at d.deviceFs. Message thread only.
+std::vector<float> renderMixOffline (const PlaybackData& d, const MixSettings& mix);
+
 class Player
 {
 public:

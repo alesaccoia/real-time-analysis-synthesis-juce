@@ -1,5 +1,14 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <mach/mach.h>
+
+static double residentMB()
+{
+    mach_task_basic_info info {};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info (mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t) &info, &count) != KERN_SUCCESS) return -1;
+    return (double) info.resident_size / (1024.0 * 1024.0);
+}
 
 static const char* kModelLabels[] = { "STFT", "Sine", "Harmonic", "Stochastic", "SPR", "SPS", "HPR", "HPS" };
 
@@ -36,6 +45,9 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
     exampleButton.setTooltip ("Load the sms-tools default sound of this model");
     exampleButton.onClick = [this] { proc.loadExample (proc.defaultSoundFor (proc.getModelId())); };
     addAndMakeVisible (exampleButton);
+    resetParamsButton.setTooltip ("Reset all parameters of this model to the sms-tools defaults (mix, file and MIDI are kept)");
+    resetParamsButton.onClick = [this] { proc.resetModelParams(); };
+    addAndMakeVisible (resetParamsButton);
     midiButton.setTooltip ("MIDI Learn: MiniLab knob/fader profile, clear mappings. Right-click any control to learn it.");
     midiButton.onClick = [this] { showMidiMenu(); };
     addAndMakeVisible (midiButton);
@@ -73,6 +85,9 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
     autoDb.setTooltip ("auto (sms-tools behaviour): colour scale follows the data; off by default for comparability");
     for (auto* t : { &autoDb, &whiteTracks, &sweepToggle }) { t->onClick = [this] { updateDisplaySettings(); }; addAndMakeVisible (t); }
     sweepToggle.setToggleState (true, juce::dontSendNotification);
+    captureButton.setTooltip ("Open a copy of the current spectrogram and resynthesis in a separate window (for side-by-side comparison)");
+    captureButton.onClick = [this] { openCapture(); };
+    addAndMakeVisible (captureButton);
 
     paramViewport.setViewedComponent (&paramPanel, false);
     paramViewport.setScrollBarsShown (true, false);
@@ -117,6 +132,13 @@ AudioPluginAudioProcessorEditor::AudioPluginAudioProcessorEditor (AudioPluginAud
             const juce::File log (args[k + 1]);
             juce::Timer::callAfterDelay (300, [this, log] { runSelfTest (log); });
         }
+        const int st = args.indexOf ("--stress");
+        if (st >= 0 && st + 2 < args.size())
+        {
+            const juce::File log (args[st + 1]);
+            const int secs = args[st + 2].getIntValue();
+            juce::Timer::callAfterDelay (300, [this, log, secs] { runStress (log, secs); });
+        }
     }
 }
 
@@ -148,6 +170,7 @@ void AudioPluginAudioProcessorEditor::syncFromProcessor (bool animate)
     const auto def = proc.defaultSoundFor (proc.getModelId());
     exampleButton.setButtonText ("Load example (" + juce::String (def) + ")");
     exampleButton.setEnabled (a.name != juce::String (def));
+    resetParamsButton.setEnabled (! proc.modelParamsAreDefault());
 
     if (shownModel != proc.getModelId())
     {
@@ -304,6 +327,20 @@ void AudioPluginAudioProcessorEditor::showMidiMenu()
     });
 }
 
+void AudioPluginAudioProcessorEditor::openCapture()
+{
+    auto win = CaptureWindow::create (proc, ++captureCount, specView.plotArea());
+    if (win == nullptr) { --captureCount; return; }
+    win->onClose = [safe = juce::Component::SafePointer<AudioPluginAudioProcessorEditor> (this)] (CaptureWindow* w) {
+        juce::MessageManager::callAsync ([safe, w] { if (safe != nullptr) safe->captures.removeObject (w); });
+    };
+    // cascade the windows so several captures do not hide each other
+    const auto origin = getScreenPosition() + juce::Point<int> (380 + 30 * ((captureCount - 1) % 8), 110 + 30 * ((captureCount - 1) % 8));
+    win->setTopLeftPosition (origin);
+    win->setVisible (true);
+    captures.add (win.release());
+}
+
 //==============================================================================
 void AudioPluginAudioProcessorEditor::paint (juce::Graphics& g)
 {
@@ -318,8 +355,12 @@ void AudioPluginAudioProcessorEditor::layoutTopBar (juce::Rectangle<int> b)
     backendBox.setBounds (row1.removeFromRight (150));
     row1.removeFromRight (6);
     midiButton.setBounds (row1.removeFromRight (70));
+    row1.removeFromRight (6);
+    captureButton.setBounds (row1.removeFromRight (80));
     auto row2 = b.removeFromTop (32).reduced (6, 4);
     exampleButton.setBounds (row2.removeFromRight (230));
+    row2.removeFromRight (6);
+    resetParamsButton.setBounds (row2.removeFromRight (110));
     row2.removeFromRight (6);
     browseButton.setBounds (row2.removeFromRight (90));
     row2.removeFromRight (6);
@@ -555,4 +596,57 @@ void AudioPluginAudioProcessorEditor::runSelfTest (const juce::File& log)
 {
     static std::unique_ptr<SelfTest> t;
     t = std::make_unique<SelfTest> (*this, proc, log);
+}
+
+//==============================================================================
+// Imitates a user turning knobs quickly: random parameter values, model/backend switches.
+struct StressTest : public juce::Timer
+{
+    AudioPluginAudioProcessor& proc;
+    juce::File log;
+    int ticks = 0, total;
+    juce::Random rnd { 1234 };
+    juce::StringArray lines;
+    double peak = 0;
+
+    StressTest (AudioPluginAudioProcessor& p, juce::File l, int seconds) : proc (p), log (std::move (l)), total (seconds * 20) { startTimer (50); }
+
+    void timerCallback() override
+    {
+        ++ticks;
+        if (ticks % 60 == 0) // every 3 s: another model / backend
+        {
+            const auto ids = sms::modelIds();
+            proc.setModel (ids[(size_t) rnd.nextInt ((int) ids.size())]);
+            proc.setBackend (rnd.nextBool() ? "essentia" : "smsPort");
+        }
+        const auto& schema = proc.schemaFor (proc.getModelId());
+        if (! schema.specs.empty())
+        {
+            const auto& spec = schema.specs[(size_t) rnd.nextInt ((int) schema.specs.size())];
+            const auto r = sms::ConstraintSolver::dynamicRange (schema, proc.getParams(), spec, proc.constraintContext());
+            proc.setParam (spec.id, sms::MidiMap::applyCc (spec, r, proc.getParams().at (spec.id), rnd.nextInt (128), sms::CcMode::Absolute));
+        }
+        if (ticks % 20 == 0)
+        {
+            const double mb = residentMB();
+            peak = juce::jmax (peak, mb);
+            lines.add (juce::String (ticks / 20) + " s  " + juce::String (mb, 0) + " MB  model " + juce::String (proc.getModelId()));
+            log.replaceWithText (lines.joinIntoString ("\n") + "\n");
+        }
+        if (ticks >= total)
+        {
+            stopTimer();
+            lines.add ("PEAK " + juce::String (peak, 0) + " MB");
+            log.replaceWithText (lines.joinIntoString ("\n") + "\n");
+            proc.resetToDefaults();
+            juce::JUCEApplicationBase::quit();
+        }
+    }
+};
+
+void AudioPluginAudioProcessorEditor::runStress (const juce::File& log, int seconds)
+{
+    static std::unique_ptr<StressTest> t;
+    t = std::make_unique<StressTest> (proc, log, seconds);
 }

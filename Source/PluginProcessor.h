@@ -57,6 +57,9 @@ public:
     // Applies constraints, then schedules a render when the change passes the threshold.
     void setParam (const std::string& id, double value);
     void resetParam (const std::string& id);
+    // All parameters of the current model back to the sms-tools defaults (mix, file and MIDI untouched)
+    void resetModelParams();
+    bool modelParamsAreDefault();
     sms::ConstraintContext constraintContext() const;
     std::vector<sms::ParamWarning> currentWarnings() const;
     std::string defaultSoundFor (const std::string& id);
@@ -100,6 +103,13 @@ public:
     // Rebuild the image of the current result with the current display settings
     juce::Image rebuildImage (const DisplaySettings& s) const;
 
+    // Capture windows: one-shot playback of a frozen mono buffer. While it plays the main
+    // loop is paused (its position is kept); only one preview plays at a time.
+    void startPreview (std::shared_ptr<const std::vector<float>> buf, double fs, double startSeconds);
+    void stopPreview();
+    bool isPreviewing (const std::vector<float>* buf) const { return buf != nullptr && preview.get() == buf && ! previewDone.load(); }
+    double previewPositionSeconds() const { return previewPosSec.load(); }
+
 private:
     void timerCallback() override;
     void requestRender (bool immediate);
@@ -133,6 +143,14 @@ private:
     juce::String midiActivity;
     juce::AbstractFifo midiFifo { 1024 };
     std::array<uint32_t, 1024> midiBuf {};
+
+    // capture preview: the message thread swaps it under the lock, the audio thread only try-locks
+    juce::SpinLock previewLock;
+    std::shared_ptr<const std::vector<float>> preview;
+    double previewFs = 44100;
+    size_t previewPos = 0;
+    std::atomic<bool> previewDone { true };
+    std::atomic<double> previewPosSec { 0 };
 
     mutable std::mutex displayMutex;
     DisplaySettings display;

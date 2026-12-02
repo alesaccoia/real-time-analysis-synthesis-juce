@@ -86,7 +86,50 @@ void AudioPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         else if (n2 > 0) midiBuf[(size_t) s2] = packed;
         midiFifo.finishedWrite (n1 + n2);
     }
+    {
+        // capture preview replaces the loop while it plays (try-lock: never blocks the audio thread)
+        const juce::SpinLock::ScopedTryLockType lock (previewLock);
+        if (lock.isLocked() && preview != nullptr && ! previewDone.load())
+        {
+            const auto& src = *preview;
+            const int n = buffer.getNumSamples();
+            for (int i = 0; i < n; ++i)
+            {
+                const float v = previewPos < src.size() ? src[previewPos++] : 0.0f;
+                for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.setSample (c, i, v);
+            }
+            previewPosSec.store ((double) previewPos / previewFs);
+            if (previewPos >= src.size()) previewDone.store (true);
+            return;
+        }
+    }
     player.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples(), mix);
+}
+
+void AudioPluginAudioProcessor::startPreview (std::shared_ptr<const std::vector<float>> buf, double fs, double startSeconds)
+{
+    if (buf == nullptr || buf->empty()) return;
+    std::shared_ptr<const std::vector<float>> old;
+    {
+        const juce::SpinLock::ScopedLockType lock (previewLock);
+        old = std::move (preview); // freed below, outside the lock, on the message thread
+        preview = std::move (buf);
+        previewFs = fs;
+        previewPos = (size_t) juce::jlimit (0.0, (double) preview->size() - 1, startSeconds * fs);
+        previewPosSec.store ((double) previewPos / fs);
+        previewDone.store (false);
+    }
+}
+
+void AudioPluginAudioProcessor::stopPreview()
+{
+    std::shared_ptr<const std::vector<float>> old;
+    {
+        const juce::SpinLock::ScopedLockType lock (previewLock);
+        previewDone.store (true);
+        old = std::move (preview);
+        preview = nullptr;
+    }
 }
 
 //==============================================================================
@@ -217,6 +260,30 @@ void AudioPluginAudioProcessor::setParam (const std::string& id, double value)
 void AudioPluginAudioProcessor::resetParam (const std::string& id)
 {
     if (auto* s = schemaFor (modelId).find (id)) setParam (id, s->def);
+}
+
+void AudioPluginAudioProcessor::resetModelParams()
+{
+    auto& schema = schemaFor (modelId);
+    auto& v = params[modelId];
+    v = schema.defaults();
+    sms::ConstraintSolver::solve (schema, v, constraintContext()); // e.g. M <= file length
+    if (passesThreshold (schema, v)) requestRender (false);
+    sendChangeMessage();
+}
+
+bool AudioPluginAudioProcessor::modelParamsAreDefault()
+{
+    auto& schema = schemaFor (modelId);
+    auto d = schema.defaults();
+    sms::ConstraintSolver::solve (schema, d, constraintContext());
+    const auto& v = params[modelId];
+    for (const auto& [id, val] : d)
+    {
+        auto it = v.find (id);
+        if (it == v.end() || std::abs (it->second - val) > 1e-9) return false;
+    }
+    return true;
 }
 
 bool AudioPluginAudioProcessor::essentiaAvailable()

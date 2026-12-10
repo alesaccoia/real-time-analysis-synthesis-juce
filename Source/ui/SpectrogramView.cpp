@@ -1,13 +1,13 @@
 #include "SpectrogramView.h"
 #include <cmath>
 
-static constexpr int kAxisLeft = 52, kAxisBottom = 20;
+static constexpr int kAxisBottom = 20;
 
 SpectrogramView::SpectrogramView() { setOpaque (true); }
 
 juce::Rectangle<int> SpectrogramView::plotArea() const
 {
-    return getLocalBounds().withTrimmedLeft (kAxisLeft).withTrimmedBottom (kAxisBottom).withTrimmedTop (4).withTrimmedRight (6);
+    return trimToTimeAxis (getLocalBounds()).withTrimmedBottom (kAxisBottom).withTrimmedTop (4);
 }
 
 void SpectrogramView::setImage (const juce::Image& img, double dur, double maxF, bool animate, double cursorSeconds)
@@ -85,7 +85,7 @@ void SpectrogramView::paint (juce::Graphics& g)
     {
         const int y = area.getBottom() - (int) (f / maxFreq * area.getHeight());
         g.drawHorizontalLine (y, (float) area.getX() - 4, (float) area.getX());
-        g.drawText (f >= 1000 ? juce::String (f / 1000.0, 1) + "k" : juce::String ((int) f), 0, y - 7, kAxisLeft - 6, 14, juce::Justification::centredRight);
+        g.drawText (f >= 1000 ? juce::String (f / 1000.0, 1) + "k" : juce::String ((int) f), 0, y - 7, kPlotInsetLeft - 6, 14, juce::Justification::centredRight);
     }
     g.drawText ("Hz", 2, area.getY(), 30, 14, juce::Justification::left);
     const double tStep = duration > 20 ? 5 : duration > 8 ? 2 : duration > 3 ? 0.5 : 0.25;
@@ -128,7 +128,7 @@ void WaveformLane::setData (const std::vector<float>* in, const std::vector<floa
 
 void WaveformLane::rebuild()
 {
-    const int w = juce::jmax (1, getWidth() - labelW);
+    const int w = juce::jmax (1, plotArea().getWidth());
     auto peaks = [w] (const std::vector<float>& d) {
         std::vector<std::pair<float, float>> p ((size_t) w, { 0.0f, 0.0f });
         if (d.empty()) return p;
@@ -149,20 +149,28 @@ void WaveformLane::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff1b1b23));
     const int h = getHeight() / 2;
+    const auto area = plotArea();
     auto lane = [&] (const std::vector<std::pair<float, float>>& p, int y0, juce::Colour c, const char* label) {
         g.setColour (juce::Colours::white.withAlpha (0.6f));
         g.setFont (juce::FontOptions (11.0f));
-        g.drawText (label, 4, y0, labelW - 6, h, juce::Justification::centredLeft);
+        g.drawText (label, 4, y0, kPlotInsetLeft - 6, h, juce::Justification::centredLeft);
         g.setColour (c);
         const float mid = y0 + h * 0.5f, amp = h * 0.45f;
         for (size_t x = 0; x < p.size(); ++x)
-            g.drawVerticalLine (labelW + (int) x, mid - p[x].second * amp, mid - p[x].first * amp + 1.0f);
+            g.drawVerticalLine (area.getX() + (int) x, mid - p[x].second * amp, mid - p[x].first * amp + 1.0f);
     };
     lane (inPeaks, 0, juce::Colour (0xff6fa8dc), "input");
     lane (outPeaks, h, juce::Colour (0xff93c47d), "output");
     g.setColour (juce::Colours::white.withAlpha (0.15f));
-    g.drawHorizontalLine (h, (float) labelW, (float) getWidth());
-    const float cx = (float) (labelW + std::fmod (cursor / duration, 1.0) * (getWidth() - labelW));
+    g.drawHorizontalLine (h, (float) area.getX(), (float) area.getRight());
+    const float cx = (float) (area.getX() + std::fmod (cursor / duration, 1.0) * area.getWidth());
     g.setColour (juce::Colours::white);
     g.drawLine (cx, 0, cx, (float) getHeight(), 1.5f);
+}
+
+void WaveformLane::mouseDown (const juce::MouseEvent& e)
+{
+    const auto a = plotArea();
+    if (onSeek && a.contains (e.getPosition()))
+        onSeek ((double) (e.x - a.getX()) / a.getWidth() * duration);
 }

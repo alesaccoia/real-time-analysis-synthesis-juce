@@ -2,6 +2,15 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "SpectrogramImage.h"
 
+// Horizontal insets of the time axis, shared by SpectrogramView and WaveformLane so
+// that their play cursors line up.
+inline constexpr int kPlotInsetLeft = 52, kPlotInsetRight = 6;
+
+inline juce::Rectangle<int> trimToTimeAxis (juce::Rectangle<int> bounds)
+{
+    return bounds.withTrimmedLeft (kPlotInsetLeft).withTrimmedRight (kPlotInsetRight);
+}
+
 // Draws the composite image, frequency/time axes, the play cursor and the update sweep.
 class SpectrogramView : public juce::Component
 {
@@ -37,11 +46,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override { rebuild(); }
     std::function<void (double)> onSeek;
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (onSeek && getWidth() > 0) onSeek ((double) (e.x - labelW) / juce::jmax (1, getWidth() - labelW) * duration);
-    }
-    static constexpr int labelW = 52;
+    void mouseDown (const juce::MouseEvent&) override;
+    juce::Rectangle<int> plotArea() const { return trimToTimeAxis (getLocalBounds()); }
 
 private:
     void rebuild();

@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel   # arm64 hosted runners often hit capacity limits; the build is universal anyway
             targets: RTAnalSynth_AU RTAnalSynth_VST3 RTAnalSynth_Standalone
             cmake_args: -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           - name: Windows
